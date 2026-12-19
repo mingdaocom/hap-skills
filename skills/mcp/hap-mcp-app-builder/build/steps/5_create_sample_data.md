@@ -26,14 +26,14 @@
   2. **第二批（含跨表 `Relation` 的业务单据表）**：从内存缓存取已建主表记录的真实 `rowId` 填入关联字段，调用 `batch_create_records` 并缓存本表 `rowId`；
   3. **第三批（`worksheetType === "subTable"` 明细子表）**：从缓存取所属主表（`parentWorksheet`）的真实 `rowId`，按主从写入规范为主记录批量生成明细行。
 - **硬约束与防错红线**：
-  - **`worksheet_id` 与字段 `id` 严禁编造**：必须逐字复制自 `worksheetContextSlice` 的 24 位 hex 字符串；`Relation` 字段通过其 `dataSource`（对照 `worksheetIdByName` 或 `"selfRelation"`）精确匹配上游表已生成的真实 `rowId`（含子表指向 `parentWorksheet` 的父记录关联字段）；若遇 `430022 worksheetId不存在` 或上下文缺失，按需调用 `get_worksheet_structure(responseFormat: "dsl")` 核实后继续；
+  - **`worksheet_id` 与字段 `id` 严禁编造**：必须逐字复制自 `worksheetContextSlice` 的 24 位 hex 字符串；`Relation` 字段通过其 `dataSource`（对照 `worksheetIdByName` 或 `"selfRelation"`）精确匹配上游表已生成的真实 `rowId`（含子表指向 `parentWorksheet` 的父记录关联字段）；仅当上下文缺失必要字段/选项且持有真实 `worksheetId` 时调用 1 次 `get_worksheet_structure(responseFormat: "md")` 补齐；若遇 `430022 worksheetId不存在`，仅在上下文有可纠正的真实 ID 时重试，缺少真实 ID 或用真实 ID 仍失败则记录本表缺口继续其他表；
   - **显式关闭工作流与完建不阻断**：所有 `batch_create_records` 调用固定传 `triggerWorkflow: false`；单表失败按 [宿主适配](../../HOST_ADAPTER.md) 排查续作，保留已创建记录，只补未完成部分。受限部分逐表记录实际数量及原因；仅部分完成时不得在证据中声称全部写入。按回执契约报告状态，后台示例任务不阻塞主链路推进。
 
 ---
 
 ## 三、 本地回执落盘契约
 
-逐表记录实际条数，用返回的 rowId 抽查适用的成员和附件字段，在 `verification.evidence` 写明记录、字段及保存结果，缺项记入 `issues`。
+逐表记录实际条数，用返回的 rowId 抽查适用的成员、关联和附件等可写字段（注：`FunctionFormula` 等函数计算字段在批量写入后由服务端异步队列重算，刚写入后立即 `get_record_details` 读到的瞬态未重算值属正常异步延迟，不作为公式缺陷记入 `issues`），在 `verification.evidence` 写明记录、字段及保存结果，真实写入缺项记入 `issues`。
 
 全部目标表处理完毕后，将标准回执写入 `receiptPath`（`.build/receipts/step5-sample-data.json`）：
 

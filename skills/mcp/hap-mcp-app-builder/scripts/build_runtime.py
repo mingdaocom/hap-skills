@@ -35,9 +35,11 @@ if _SCRIPT_DIR not in sys.path:
 from merge_worksheet_context import merge_and_validate_worksheet_context
 
 SYSTEM_WORKFLOW_TOOLS = [
+    "get_role_list",
     "find_member",
     "find_department",
     "get_current_user",
+    "get_app_ai_models",
     "get_worksheet_field",
     "get_worksheet_structure",
     "create_process",
@@ -424,6 +426,27 @@ def _has_formula_function_signal(*payloads: Any) -> bool:
     return False
 
 
+def _split_compact_field(field_str: str) -> Tuple[str, str]:
+    """从紧凑字段字符串末尾按平衡括号拆分 (字段名, 类型规格)，保留字段名内部合法括号（如 '金额(元)(Currency)'）。"""
+    s = field_str.strip()
+    if not s.endswith(")") or "(" not in s:
+        if "(" not in s:
+            return s, ""
+        fname, spec = s.split("(", 1)
+        return fname.strip(), spec.rstrip(")").strip()
+    depth = 0
+    for idx in range(len(s) - 1, -1, -1):
+        ch = s[idx]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                return s[:idx].strip(), s[idx + 1 : -1].strip()
+    fname, spec = s.split("(", 1)
+    return fname.strip(), spec.rstrip(")").strip()
+
+
 def _parse_relation_direction(spec: str) -> Tuple[str, str]:
     """解析 Relation:目标表名[:single|multiple][:uni|bi|reverse]（兼容省略基数的双段简写）。"""
     parts = [p.strip() for p in spec.split(":") if p.strip()]
@@ -436,15 +459,42 @@ def _parse_relation_direction(spec: str) -> Tuple[str, str]:
     return target, direction
 
 
+def _merge_relation_defaults(plan_defs: Any, receipt_defs: Any) -> List[Dict[str, Any]]:
+    """合并 Plan worksheets[].relationDefaults（键名 name/field）与 Step 2a 回执 outputs.relationDefaults（同接收字段以回执为准）。"""
+    merged: List[Dict[str, Any]] = []
+    idx_by_name: Dict[str, int] = {}
+    for source in (plan_defs, receipt_defs):
+        if not isinstance(source, list):
+            continue
+        for entry in source:
+            if not isinstance(entry, dict):
+                continue
+            fname = str(entry.get("field") or entry.get("name") or "").strip()
+            dv = entry.get("defaultValue")
+            if not fname or not isinstance(dv, list) or not dv:
+                continue
+            normalized = dict(entry)
+            normalized["field"] = fname
+            normalized["name"] = fname
+            if fname in idx_by_name:
+                merged[idx_by_name[fname]] = normalized
+            else:
+                idx_by_name[fname] = len(merged)
+                merged.append(normalized)
+    return merged
+
+
 def _worksheet_needs_step2b(
     ws: Dict[str, Any],
     rel_layout: Optional[List[Any]] = None,
     rel_defaults: Optional[List[Any]] = None,
 ) -> bool:
-    """判定工作表是否真正需要在 Step 2b 发起 API 写入；自动剔除仅含 :reverse 被动关联且无衍生字段/默认值回绑/requirements 的空表。"""
+    """判定工作表是否真正需要在 Step 2b 发起 API 写入；自动剔除仅含 :reverse 被动关联且无衍生字段/默认值回绑/唯一索引/requirements 的空表。"""
     if rel_layout:
         return True
-    if rel_defaults:
+    if rel_defaults or ws.get("relationDefaults"):
+        return True
+    if ws.get("uniqueIndexes"):
         return True
     if ws.get("requirements"):
         return True
@@ -454,8 +504,9 @@ def _worksheet_needs_step2b(
         if any(kw in f for kw in ("(SubTable:", "(Rollup:", "(Lookup:")):
             return True
         if "(Relation:" in f:
-            spec = f.split("(Relation:", 1)[1].rstrip(")")
-            _, direction = _parse_relation_direction(spec)
+            _, spec = _split_compact_field(f)
+            rel_body = spec[len("Relation:"):] if spec.startswith("Relation:") else f.split("(Relation:", 1)[1].rstrip(")")
+            _, direction = _parse_relation_direction(rel_body)
             if direction != "reverse":
                 return True
     return False
@@ -479,8 +530,7 @@ def _extract_step2b_worksheet_meta(
     for f in (ws.get("fields") or ws.get("customFields") or []):
         if not isinstance(f, str) or "(" not in f:
             continue
-        fname = f.split("(", 1)[0].strip()
-        spec = f.split("(", 1)[1].rstrip(")").strip()
+        fname, spec = _split_compact_field(f)
         if spec.startswith("Relation:"):
             target, direction = _parse_relation_direction(spec[len("Relation:"):])
             if not target:
@@ -697,8 +747,7 @@ def _extract_step2b_field_records(
     for f in (ws.get("fields") or ws.get("customFields") or []):
         if not isinstance(f, str) or "(" not in f:
             continue
-        fname = f.split("(", 1)[0].strip()
-        spec = f.split("(", 1)[1].rstrip(")").strip()
+        fname, spec = _split_compact_field(f)
         if not fname:
             continue
         if spec.startswith("Relation:"):
@@ -915,7 +964,8 @@ def _resolve_relation_default_deps(
                 continue
             rel_ref = str(dv.get("relationField") or "").strip()
             src_field = str(dv.get("field") or "").strip()
-            dref = {"kind": "Lookup", "name": str(entry.get("field") or ""), "relRef": rel_ref, "targetHint": "", "sourceField": src_field}
+            fname = str(entry.get("field") or entry.get("name") or "").strip()
+            dref = {"kind": "Lookup", "name": fname, "relRef": rel_ref, "targetHint": "", "sourceField": src_field}
             d_edges, d_pre_read, d_related = _resolve_derived_dependency(dref, name, meta, bi_sources_to, meta_by_ws)
             related.update(d_related)
             if d_pre_read:
@@ -1134,12 +1184,14 @@ def plan_step2b_waves(
                     orig_fields = list(base_ws.get(f_key) or [])
                     filtered_ws_fields = []
                     for f in orig_fields:
-                        if isinstance(f, str) and "(" in f and f.split("(", 1)[0].strip() in exclude_names:
+                        if isinstance(f, str) and "(" in f and _split_compact_field(f)[0] in exclude_names:
                             continue
                         filtered_ws_fields.append(f)
                     ws_copy[f_key] = filtered_ws_fields
                     if not keep_reqs:
                         ws_copy["requirements"] = []
+                        if "uniqueIndexes" in ws_copy:
+                            ws_copy["uniqueIndexes"] = []
                     part_raw_fields: List[str] = []
                     part_rel_layout: List[Dict[str, Any]] = []
                     for r in part_recs:
@@ -1503,6 +1555,65 @@ def current_rule_notes(app_dir, context, run_id):
     return notes
 
 
+def current_role_mappings(
+    app_dir: str,
+    context: Dict[str, Any],
+    plan_roles: List[Any],
+) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """合并 hap-context.json 与当前运行已通过的 step8 角色回执，确保经 reviewLaterTasks 提前准备阶段 4 时不丢失已建角色 ID。"""
+    raw_role_ctx = context.get("roleContext", [])
+    role_ctx: List[Dict[str, Any]] = [
+        dict(r) for r in raw_role_ctx if isinstance(r, dict)
+    ] if isinstance(raw_role_ctx, list) else []
+    raw_ids = context.get("roleIdByName", {})
+    role_ids: Dict[str, str] = dict(raw_ids) if isinstance(raw_ids, dict) else {}
+
+    scope_by_name: Dict[str, str] = {
+        str(r.get("name")): str(r["roleScope"])
+        for r in (plan_roles or [])
+        if isinstance(r, dict) and r.get("name") and r.get("roleScope")
+    }
+    run_id = (load_json(os.path.join(app_dir, ".build", "run.json")) or {}).get("runId", "")
+    folder = os.path.join(app_dir, ".build", "receipts")
+    if run_id and os.path.isdir(folder):
+        for filename in sorted(os.listdir(folder)):
+            if not filename.startswith("step8-") or not filename.endswith(".json"):
+                continue
+            receipt = load_json(os.path.join(folder, filename)) or {}
+            if (
+                receipt.get("runId") != run_id
+                or receipt.get("taskId") != filename[:-5]
+                or receipt.get("status") != "succeeded"
+                or (receipt.get("verification") or {}).get("passed") is not True
+            ):
+                continue
+            outputs = receipt.get("outputs") or {}
+            if isinstance(outputs.get("roleIdByName"), dict):
+                for rn, rid in outputs["roleIdByName"].items():
+                    if rn and rid:
+                        role_ids[str(rn)] = str(rid)
+            r_name = outputs.get("roleName") or (receipt.get("target") or {}).get("name")
+            r_id = outputs.get("roleId") or (role_ids.get(str(r_name)) if r_name else None)
+            if r_name and r_id:
+                role_ids[str(r_name)] = str(r_id)
+                if outputs.get("roleScope"):
+                    scope_by_name[str(r_name)] = str(outputs["roleScope"])
+
+    for entry in role_ctx:
+        r_name = entry.get("name")
+        if r_name in role_ids and not entry.get("id"):
+            entry["id"] = role_ids[r_name]
+    names_with_id = {r.get("name") for r in role_ctx if r.get("name") and r.get("id")}
+    for role_name, role_id in role_ids.items():
+        if role_name and role_id and role_name not in names_with_id:
+            item: Dict[str, Any] = {"name": role_name, "id": role_id}
+            if role_name in scope_by_name:
+                item["roleScope"] = scope_by_name[role_name]
+            role_ctx.append(item)
+            names_with_id.add(role_name)
+    return role_ctx, role_ids
+
+
 def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]]:
     plan = load_json(os.path.join(app_dir, "hap-plan.json")) or {}
     context = load_json(os.path.join(app_dir, "hap-context.json")) or {}
@@ -1636,12 +1747,13 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                 continue
             name = ws.get("name", "")
             rel_layout = rel_layout_by_ws.get(name)
-            rel_defaults = rel_defaults_by_ws.get(name) if isinstance(rel_defaults_by_ws, dict) else None
+            ctx_rel_defaults = rel_defaults_by_ws.get(name) if isinstance(rel_defaults_by_ws, dict) else None
+            rel_defaults = _merge_relation_defaults(ws.get("relationDefaults"), ctx_rel_defaults)
             fields = ws.get("fields") or ws.get("customFields") or []
             if not _worksheet_needs_step2b(
                 ws,
                 rel_layout if isinstance(rel_layout, list) else None,
-                rel_defaults if isinstance(rel_defaults, list) else None,
+                rel_defaults,
             ):
                 continue
             pending_rel_items.append({
@@ -1649,7 +1761,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                 "ws": ws,
                 "fields": fields,
                 "rel_layout": rel_layout or [],
-                "rel_defaults": rel_defaults if isinstance(rel_defaults, list) else [],
+                "rel_defaults": rel_defaults,
             })
 
         if has_legacy_group_state:
@@ -1688,11 +1800,17 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                         "worksheetName": only["name"],
                         "fields": only["fields"],
                         "relationLayout": only["rel_layout"],
+                        "uniqueIndexes": only["ws"].get("uniqueIndexes", []),
                         "requirements": only["ws"].get("requirements", []),
                     })
+                    if only.get("rel_defaults"):
+                        plan_slice["relationDefaults"] = only["rel_defaults"]
                     ctx_slice["worksheetId"] = ws_id_by_name.get(only["name"], "")
 
-                has_group_reqs = any(bool((item["ws"] or {}).get("requirements")) for item in grp)
+                has_group_reqs = any(
+                    bool((item["ws"] or {}).get("requirements") or (item["ws"] or {}).get("uniqueIndexes"))
+                    for item in grp
+                )
                 grp_refs = ["references/hap-domain-worksheet-spec.md"]
                 grp_tools = ["update_worksheet"]
                 if has_group_reqs:
@@ -1732,6 +1850,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                 rel_layout = item["rel_layout"]
                 rel_defaults = item.get("rel_defaults") or []
                 ws_reqs = ws.get("requirements") or []
+                ws_unique_indexes = ws.get("uniqueIndexes") or []
                 wave_idx = item["waveIndex"]
                 dep_ws = item["dependsOnWorksheets"]
                 dep_task_ids = item["dependsOnTaskIds"]
@@ -1744,7 +1863,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                 s2b_tools = ["update_worksheet"]
                 if needs_pre_read:
                     s2b_tools.append("get_worksheet_structure")
-                if ws_reqs:
+                if ws_reqs or ws_unique_indexes:
                     s2b_refs.append("references/hap-domain-worksheet-index-spec.md")
                     s2b_tools.extend(["get_worksheet_index_list", "create_worksheet_index"])
                 if _has_formula_function_signal(ws, fields, rel_layout):
@@ -1778,6 +1897,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                     "needsPreReadStructure": needs_pre_read,
                     "allWorksheetOrder": all_ws_order,
                     "allRelationLayouts": sliced_rel_layouts,
+                    "uniqueIndexes": ws_unique_indexes,
                     "requirements": ws_reqs,
                     "appLanguage": app_lang,
                 }
@@ -1967,6 +2087,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
         # Step 5: 示例数据（后台任务，裁剪只读/分段字段与冗余选项元数据，同时保留关联目标表 dataSource 供外键/主从映射）
         readonly_types = {
             "Divider",
+            "Section",
             "AutoNumber",
             "Concatenate",
             "Formula",
@@ -1976,6 +2097,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
             "Rollup",
             "Lookup",
             "SubTable",
+            "Barcode",
         }
         slim_ws_ctx = []
         ws_list_raw = ws_context.get("worksheets", []) if isinstance(ws_context, dict) else (ws_context if isinstance(ws_context, list) else [])
@@ -2094,7 +2216,7 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
                 "target": {"type": "role", "name": name},
                 "stepFile": "build/steps/8_create_roles.md",
                 "references": ["references/hap-domain-role-spec.md", "references/hap-app-design-guide.md"],
-                "allowedTools": ["create_role", "get_role_list", "get_role_details", "get_role_worksheet_permission", "update_role"],
+                "allowedTools": ["create_role", "get_role_list", "get_role_summary", "get_role_worksheet_permission", "update_role"],
                 "receiptPath": f".build/receipts/step8-role-{normalize_name(name)}.json",
                 "taskContextPath": f".build/task-context/step8-role-{normalize_name(name)}.json",
                 "planSlice": {"role": role, "appLanguage": app_lang},
@@ -2113,19 +2235,8 @@ def get_stage_tasks_definitions(app_dir: str, stage: str) -> List[Dict[str, Any]
 
     # 阶段 4: Step 10 系统流与 Step 11 动作流「设计+创建+校验发布」一体化并发执行
     elif stage in ("config_completed", "phase4_deploy"):
-        # 历史回执可能只生成 roleIdByName；保留原有 roleContext 的完整字段与顺序，
-        # 仅为缺少的名称补充真实 ID，不覆盖已有上下文，也不推测角色成员。
-        raw_role_ctx = context.get("roleContext", [])
-        role_ctx = [dict(r) if isinstance(r, dict) else r for r in raw_role_ctx] if isinstance(raw_role_ctx, list) else []
-        role_ids = context.get("roleIdByName", {})
-        role_ids = role_ids if isinstance(role_ids, dict) else {}
-        for entry in role_ctx:
-            if isinstance(entry, dict) and entry.get("name") in role_ids and not entry.get("id"):
-                entry["id"] = role_ids[entry["name"]]
-        names_with_id = {r.get("name") for r in role_ctx if isinstance(r, dict) and r.get("name") and r.get("id")}
-        for role_name, role_id in role_ids.items():
-            if role_name and role_id and role_name not in names_with_id:
-                role_ctx.append({"name": role_name, "id": role_id})
+        # 合并 hap-context.json 与当前运行已通过的 step8 角色回执，确保常规推进与 reviewLaterTasks 提前准备均持有完整真实角色 ID。
+        role_ctx, role_ids = current_role_mappings(app_dir, context, roles)
         view_id_by_name = context.get("viewIdByName", {})
         proc_id_by_key = context.get("actionProcessIdByKey", {})
         wf_index = [{"name": w.get("name"), "description": w.get("description", ""), "trigger": w.get("trigger", {})} for w in workflows if isinstance(w, dict)]
@@ -2255,7 +2366,7 @@ def _slim_worksheet_list(ws_list: List[ Any ]) -> List[Dict[str, Any]]:
         if isinstance(raw_fields, list):
             slim_fields = []
             for f in raw_fields:
-                if not isinstance(f, dict) or f.get("type") == "Divider":
+                if not isinstance(f, dict) or f.get("type") in ("Divider", "Section"):
                     continue
                 sf: Dict[str, Any] = {
                     "id": f.get("id", ""),
@@ -2959,26 +3070,29 @@ def cmd_validate_plan(app_dir: str) -> Dict[str, Any]:
                                 f"主表挂载 SubTable(bidirectional: true) 已自动绑定主子表关系，子表 fields 中严禁再声明回指主表的 Relation 字段。"
                             )
 
-    # 2b. 跨表关联方向、Lookup 依赖与主子表 Rollup 闭环预检
+    # 2b. 跨表关联方向、Lookup 依赖、主子表 Rollup 与 uniqueIndexes 闭环预检
     bi_pairs: set = set()
     rel_dir_by_ws: Dict[str, Dict[str, Tuple[str, str]]] = {}
+    select_like_types = {"SingleSelect", "MultipleSelect", "Dropdown", "Department", "Relation", "Cascader"}
     for ws in worksheets:
         ws_name = ws.get("name", "")
         raw_fields = [str(f) for f in (ws.get("fields") or ws.get("customFields") or [])]
         rel_dirs: Dict[str, Tuple[str, str]] = {}
+        declared_types: Dict[str, str] = {}
         has_subtable = False
         has_rollup = False
         for f in raw_fields:
+            fname_parsed, spec_parsed = _split_compact_field(f)
+            if fname_parsed and spec_parsed:
+                declared_types[fname_parsed] = spec_parsed.split(":", 1)[0].strip()
             if "(SubTable:" in f:
                 has_subtable = True
             if "(Rollup:" in f:
                 has_rollup = True
             if "(Relation:" in f:
-                fname, spec = f.split("(Relation:", 1)
-                fname = fname.strip()
-                parts = [p.strip() for p in spec.rstrip(")").split(":")]
-                target = parts[0] if parts else ""
-                direction = parts[2].lower() if len(parts) >= 3 else ""
+                fname, spec = _split_compact_field(f)
+                rel_body = spec[len("Relation:"):] if spec.startswith("Relation:") else f.split("(Relation:", 1)[1].rstrip(")")
+                target, direction = _parse_relation_direction(rel_body)
                 rel_dirs[fname] = (target, direction)
                 if direction == "bi" and target:
                     bi_pairs.add((ws_name, target))
@@ -2987,13 +3101,56 @@ def cmd_validate_plan(app_dir: str) -> Dict[str, Any]:
             warnings.append(f"工作表 [{ws_name}] 声明了 SubTable 子表但未规划任何 Rollup 汇总字段，建议补充总金额/总数量汇总。")
         for f in raw_fields:
             if "(Lookup:" in f:
-                lname, spec = f.split("(Lookup:", 1)
-                rel_ref = spec.rstrip(")").split(".", 1)[0].strip()
+                lname, lspec = _split_compact_field(f)
+                lbody = lspec[len("Lookup:"):] if lspec.startswith("Lookup:") else f.split("(Lookup:", 1)[1].rstrip(")")
+                rel_ref = lbody.split(".", 1)[0].strip()
                 if rel_ref in rel_dirs and rel_dirs[rel_ref][1] == "reverse":
                     errors.append(
-                        f"工作表 [{ws_name}] 的 Lookup 字段 [{lname.strip()}] 依赖了标记为 :reverse 的被动关联 [{rel_ref}]："
+                        f"工作表 [{ws_name}] 的 Lookup 字段 [{lname}] 依赖了标记为 :reverse 的被动关联 [{rel_ref}]："
                         f"新建关系时必须由使用 Lookup 的单条端主动声明 :bi 或 :uni（对端改为 :reverse），避免并发竞态漏建。"
                     )
+        raw_uidxs = ws.get("uniqueIndexes")
+        if raw_uidxs is not None:
+            if not isinstance(raw_uidxs, list):
+                errors.append(f"工作表 [{ws_name}] 的 uniqueIndexes 必须为二维字符串数组（如 [[\"编号\"]] 或 []）。")
+            else:
+                for uidx in raw_uidxs:
+                    if not isinstance(uidx, list) or not uidx or not all(isinstance(c, str) and c.strip() for c in uidx):
+                        errors.append(f"工作表 [{ws_name}] 的 uniqueIndexes 存在非法条目 [{uidx}]，每项须为非空字段名数组。")
+                        continue
+                    select_cols = [c.strip() for c in uidx if declared_types.get(c.strip()) in select_like_types]
+                    if len(select_cols) > 1:
+                        errors.append(
+                            f"工作表 [{ws_name}] 的唯一索引 {uidx} 包含 {len(select_cols)} 个选择/关联类字段 ({select_cols})，超出平台单索引最多 1 个 select 类字段的限制。"
+                        )
+        raw_rdefs = ws.get("relationDefaults")
+        if raw_rdefs is not None:
+            if not isinstance(raw_rdefs, list):
+                errors.append(f"工作表 [{ws_name}] 的 relationDefaults 必须为对象数组。")
+            else:
+                for rdef in raw_rdefs:
+                    fname = str((rdef or {}).get("name") or (rdef or {}).get("field") or "").strip() if isinstance(rdef, dict) else ""
+                    dv_list = (rdef or {}).get("defaultValue") if isinstance(rdef, dict) else None
+                    if not fname or not isinstance(dv_list, list) or not dv_list:
+                        errors.append(f"工作表 [{ws_name}] 的 relationDefaults 存在非法条目 [{rdef}]，每项须含接收字段 name 与非空 defaultValue 数组。")
+                        continue
+                    if declared_types and fname not in declared_types:
+                        errors.append(f"工作表 [{ws_name}] 的 relationDefaults 接收字段 [{fname}] 未在本表 fields 中声明为基础字段。")
+                    for dv in dv_list:
+                        if isinstance(dv, dict) and dv.get("source") == "relation":
+                            rel_f = str(dv.get("relationField") or "").strip()
+                            if not rel_f or (rel_dirs and rel_f not in rel_dirs):
+                                errors.append(
+                                    f"工作表 [{ws_name}] 的 relationDefaults 字段 [{fname}] 引用了未在本表声明的关联字段 [{rel_f or '空'}]。"
+                                )
+
+    for ws_name, rel_dirs in rel_dir_by_ws.items():
+        for fname, (target, direction) in rel_dirs.items():
+            if direction == "reverse" and target and target in ws_by_name and (target, ws_name) not in bi_pairs:
+                errors.append(
+                    f"工作表 [{ws_name}] 的关联字段 [{fname}] 声明为指向 [{target}] 的 :reverse 被动关联，"
+                    f"但对端表 [{target}] 未声明指回 [{ws_name}] 的配对 :bi 主动关联（严禁用 :uni 配对或悬空 :reverse）。"
+                )
 
     reported_bi = set()
     for src, dst in sorted(bi_pairs):
@@ -3590,12 +3747,17 @@ def receipt_delivery_notes(app_dir: str, run_id: str) -> List[Dict[str, Any]]:
                 entry["publicationStatus"] = status
         if step == "11" and outputs.get("actionEnabled") is not True:
             entry["actionEnabled"] = False if outputs.get("actionEnabled") is False else "unknown"
+        if step == "4b":
+            if outputs.get("completed") is False:
+                entry["chatbotConfigCompleted"] = False
+            if outputs.get("notes"):
+                entry["chatbotNotes"] = outputs["notes"]
         if step == "6":
             if outputs.get("completed") is not True:
                 entry["pageCompleted"] = False if outputs.get("completed") is False else "unknown"
             if outputs.get("notes"):
                 entry["pageNotes"] = outputs["notes"]
-        if entry["issues"] or "ruleEvidenceMissing" in entry or "publicationStatus" in entry or "actionEnabled" in entry or "pageCompleted" in entry or "pageNotes" in entry:
+        if entry["issues"] or "ruleEvidenceMissing" in entry or "publicationStatus" in entry or "actionEnabled" in entry or "chatbotConfigCompleted" in entry or "chatbotNotes" in entry or "pageCompleted" in entry or "pageNotes" in entry:
             notes.append(entry)
     return notes
 
@@ -3669,7 +3831,8 @@ def cmd_finalize(app_dir: str, progress: Optional[str]) -> Dict[str, Any]:
                     if ws_name and ws_id:
                         ws_id_by_name[ws_name] = ws_id
                     ws_def = plan_ws_by_name.get(ws_name, {})
-                    if _worksheet_needs_step2b(ws_def, outputs.get("relationLayout"), outputs.get("relationDefaults")):
+                    merged_rdefs = _merge_relation_defaults(ws_def.get("relationDefaults"), outputs.get("relationDefaults"))
+                    if _worksheet_needs_step2b(ws_def, outputs.get("relationLayout"), merged_rdefs):
                         has_relation_todo = True
             next_progress = "step2a_done" if has_relation_todo else "worksheets_created"
             stage_outputs["worksheetsCreated"] = len(ws_id_by_name)
@@ -3835,6 +3998,9 @@ def cmd_advance(app_dir: str) -> Dict[str, Any]:
         ws_id_by_name = context.get("worksheetIdByName", {})
         rel_layout_by_ws = context.get("relationLayoutByWorksheet", {})
         rel_defaults_by_ws = context.get("relationDefaultsByWorksheet", {})
+        plan_ws_by_name = {
+            w.get("name"): w for w in (plan.get("worksheets") or []) if isinstance(w, dict) and w.get("name")
+        }
         ws_fields_preview = context.get("worksheetFieldsPreview", {})
         rule_notes_by_sheet = {}
         field_options_ctx = list(context.get("fieldOptionsContext", []))
@@ -3852,8 +4018,10 @@ def cmd_advance(app_dir: str) -> Dict[str, Any]:
                     ws_id_by_name[ws_name] = ws_id
                 if ws_name and isinstance(outputs.get("relationLayout"), list) and outputs["relationLayout"]:
                     rel_layout_by_ws[ws_name] = outputs["relationLayout"]
-                if ws_name and isinstance(outputs.get("relationDefaults"), list) and outputs["relationDefaults"]:
-                    rel_defaults_by_ws[ws_name] = outputs["relationDefaults"]
+                ws_def = plan_ws_by_name.get(ws_name, {})
+                merged_rdefs = _merge_relation_defaults(ws_def.get("relationDefaults"), outputs.get("relationDefaults"))
+                if ws_name and merged_rdefs:
+                    rel_defaults_by_ws[ws_name] = merged_rdefs
                 if ws_name and isinstance(outputs.get("fields"), list):
                     ws_fields_preview[ws_name] = [
                         {"name": f.get("name"), "id": f.get("id"), "alias": f.get("alias"), "type": f.get("type")}

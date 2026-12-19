@@ -1,6 +1,6 @@
 # HAP AI 智能助手领域对象规范
 
-本规范定义 HAP（明道云）应用内 **AI 智能助手（Chatbot）** 的数据结构、预设提问硬约束、系统提示词设计准则与权限连带关系。创建（`create_chatbot`）、基础属性修改（`update_chatbot`）及关联工作流 Agent 节点修订（`update_workflow_node`）共用本领域对象标准。
+本规范定义 HAP应用内 **AI 智能助手（Chatbot）** 的数据结构、预设提问硬约束、系统提示词设计准则与权限连带关系。创建（`create_chatbot`）、基础属性修改（`update_chatbot`）及关联工作流 Agent 节点修订（`update_workflow_node`）共用本领域对象标准。
 
 ---
 
@@ -68,7 +68,7 @@
 |---|---|
 | 角色、规则、回复格式 | `prompt`；保留合法的动态字段引用 |
 | 用户输入与附件 | `input`、`file`；紧接 Chatbot 开始节点的首个 Agent 需要 input；file 只能是单个附件字段占位符，不填固定文本或拼接引用 |
-| 模型与生成参数 | `model` 使用 get_app_ai_models 返回的有效模型 ID；`temperature` 为 0–2，`maxTokens` 为正整数；局部修改不清空未要求更换的模型 |
+| 模型与生成参数 | `model` 使用 `get_app_ai_models` 返回的 `models[].name`，禁传 `id` 或 `alias`；局部修改不清空未要求更换的模型 |
 | 权限与图片理解 | `checkUserPermission`（Chatbot 默认 true）、`enableImageRecognition`；不能为解决检索失败擅自关闭权限检查 |
 | 回复与结构化输出 | `switchReplyPrompt` 不能为 true 且同时配置非空 `outputs`；输出支持文本、数字、标量数组、对象数组，AI Action 不支持 outputs |
 | 工具配置 | `tools` 控制启用状态、数据范围和适用的运行时用户确认；不是调用或执行这些工具 |

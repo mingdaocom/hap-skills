@@ -62,7 +62,7 @@
    - 执行前必须先查实并向用户展示**工作表名、命中记录准确条数及记录标题清单**；
    - **默认一律采用逻辑删除进回收站（`permanent: false`）**！除非用户主动点名“永久彻底删除 / 不进回收站”且经单独高危风险提示确认，否则**绝对禁止传 `permanent: true`**。
 2. **批量修改或批量创建（`batch_update_records` / 多条 `update_record` / 多条业务 `batch_create_records`）**：
-   - 更新存量多条记录前，先用同一 `filter` 查准 `total` 总数并列出代表性记录标题、原值与目标新值，经用户确认后再按真实 `rowIds` 执行（`batch_update_records` 仅适用于同值广播；每行目标值不同须逐条 `update_record`，单次对话建议不超过 20 条，超量引导使用页面批量编辑或工作流）。
+   - 更新存量多条记录前，先用同一 `filter` 查准 `total` 总数并列出代表性记录标题、原值与目标新值，经用户确认后再按真实 `rowIds` 执行（`batch_update_records` 仅适用于同值广播，单批 `≤ 100 行` 并逐批核对 `succeededRowIds / failedRowIds`；每行目标值不同须逐条 `update_record`，单次对话建议不超过 20 条，超量引导使用页面批量编辑或工作流）。
 3. **审批决断操作（同意 / 驳回 / 退回 / 撤回 / 终止）**：
    - 执行 `batch_process_approves`（`action: "approve" | "reject"`，单条审批同样传单元素 `instances: [{instanceId, workId}]`）、`return_approve`、`revoke_approve` 或 `terminate_approve` 前：
    - 必须先调 `get_approve_list` / `get_approve_details` 核实**单据标题、发起人、当前审批节点与关键表单摘要**（若为退回 `return_approve`，须从 `get_approve_details` 确认合法可退回的 `targetNodeId`），向用户展示待办摘要与拟执行动作（含审批意见 `opinion`），获明确确认后再提交。
@@ -80,7 +80,7 @@
    - 其中的可选键 `type` **不是 `"Text"` / `"Number"` 等字段类型**！普通字段一律省略 `type`；仅在单选/多选需控制是否允许新增选项（`"1"` 默认不新增，`"2"` 允许新增选项）或附件控制写入模式（`"0"` 默认覆盖，`"1"` 追加新附件）时才传对应数字字符串。
 2. **查询 `key` vs 写入 `value` 格式区分（极易混淆！）**：
    - **单选 / 多选 / 下拉**：查询 `filter` 传选项 `key` 数组，但**写入 `fields[].value` 传选项显示值字符串数组**（如 `["已签约"]`）；
-   - **成员 / 部门 / 组织角色 / 关联记录 / 子表**：写入 `value` 传真实对象 ID 字符串数组（如 `["accountId1"]`、`["rowId1"]`）；
+   - **成员 / 部门 / 组织角色 / 关联记录 / 子表**：写入 `value` 传真实对象 ID 字符串数组（如 `["accountId1"]`、`["rowId1"]`；**主从 `SubTable` 字段仅接受已有子行 `rowId` 字符串数组，严禁传入明细对象数组内联建行**——新建或追加明细行时，存在可写反向关联字段则直接向子表独立创建记录并在反向关联字段填入主记录真实 `rowId`）；
    - **检查框（Checkbox）**：传 `1`（勾选）或 `0`（未勾选）；**等级（Rating）**：传数字字符串如 `"5"`；**省市区（Region）**：传地区码字符串（可调 `get_regions` 查询）；**定位（Location）**：传含 `x, y, address, title` 的 JSON 字符串；**附件（Attachment）**：传 `[{"name": "合同.pdf", "url": "..."}]`。
 3. **多值字段“追加/移除”必先回读合并**：
    - `update_record` 对多选、成员、部门、关联记录及 `type: "0"` 附件均为**整组覆盖替换**；当用户要求“加上某人 / 追加一个标签 / 移除某条关联”时，**必须先调 `get_record_details` 读取现有 ID/值数组，在本地完成增删合并后再写回**，严禁直接只写增量导致历史值被清空！

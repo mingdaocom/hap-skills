@@ -47,14 +47,14 @@
 | `gallery` | 图片化、卡片化浏览 | 应设置 `card`，有展示性附件时设置封面 |
 | `calendar` | 预约、排期、日程 | `config.dates=[{startField,endField}]`；优先业务排期字段，不优先创建/更新时间 |
 | `gantt` | 项目计划、任务排期 | `config.startField`、`config.endField` |
-| `hierarchy` | 上下级、父子结构 | `config.relationField` 必须是真正表示层级关系的 Relation 字段；应设置 `card` |
+| `hierarchy` | 上下级、父子结构 | 本表模式填 `config.relationField`，跨表多层级按 Schema 填 `relationMode: "crossWorksheet"` 与 `levels`；应设置 `card` |
 | `resource` | 排班、人员或资源占用 | `config.startField`、`config.endField`、`config.resourceField` |
 | `map` | 网点、客户或资产位置 | `config.locationField` 必须是定位字段 |
-| `detail` | 参数配置、单记录或主从详情 | `config.mode` 必填，取 `all` 或 `first`；应设置 `card` |
+| `detail` | 参数配置、单记录或主从详情 | `config.mode` 必填，取 `all` 或 `first`；`mode="all"` 时应设置 `card` |
 
 补充规则：
 
-- `detail.config.mode="first"` 只用于参数配置页或确定只有一条记录的场景，普通业务数据使用 `all`。
+- `detail.config.mode="first"` 只用于参数配置页或确定只有一条记录的场景（且禁止传 `card`/`quickFilters`/`color`），普通业务数据使用 `all`。
 - `calendar` 可以设置 card，供 hover 展示摘要。
 - 修改视图 type 时必须同时提供新类型所需的完整 config；缺少关键字段时不强行换型。
 
@@ -142,7 +142,7 @@ Collaborator 当前用户筛选使用 `eq` 加 `user-self`。成员条件还可�
 
 ### 5.1 quickFilters 快捷筛选栏
 
-- 每个视图都应提供快捷筛选；字段条件不足时不凑数。
+- 除 `detail(mode="first")` 外，每个视图通常应提供快捷筛选；字段条件不足时不凑数。
 - 通常选择 2～4 个高频筛选字段，优先考虑状态、负责人、优先级、分类、部门、日期。
 - 字段必须真实存在，避免低频备注、长文本和系统字段。
 - 每项结构为 `{ "fieldId": "<alias 或 ID>" }`。选项字段（fieldType 9、10、11）还可设置 `selectionType: "single" | "multiple"` 与 `displayType: "dropdown" | "tile"`。
@@ -159,7 +159,7 @@ filterList 使用 `{ "filterField": "<alias 或 ID>" }`，用于在左侧列出�
 
 ### 5.3 group 页面分组
 
-group 使用 `{ "groupField": "<alias 或 ID>" }`，适用于 table、gallery、kanban，用于同时展示所有分组。当 table 视图的核心用途是按人或按类对比工作量、进度时必须设置，例如按负责人查看任务量、按部门查看待办。
+group 使用 `{ "groupField": "<alias 或 ID>" }`，适用于 table、gallery、kanban，用于同时展示所有分组（gantt 甘特图分组使用 `config.groupField`，不支持顶层 `group`）。当 table 视图的核心用途是按人或按类对比工作量、进度时必须设置，例如按负责人查看任务量、按部门查看待办。
 
 - 分组字段的枚举值不超过 10，避免页面过长。
 - 不使用文本类字段分组。
@@ -226,7 +226,7 @@ card 在不同视图中的用途：
 
 - `detailActions`：打开记录详情后右上角的自定义动作，值为真实 actionId 数组；
 - `quickActions`：表格行或卡片上直接显示的快捷动作；
-- `batchActions`：多选记录后的批量操作，值为本工作表真实 actionId 数组，按数组顺序展示。非空绑定仅支持 `table`，以及 `config.layout: treeTable` 的 `hierarchy` 视图。
+- `batchActions`：多选记录后的批量操作，值为本工作表真实 actionId 数组，按数组顺序展示。非空绑定仅支持 `table`，以及 `config.layout: treeTable` 的 `hierarchy` 视图，且仅支持本表 `updateCurrentRecord` 与 `triggerWorkflow` 动作，不支持 `createRelatedRecord`。
 
 quickActions 条目：
 
@@ -242,8 +242,8 @@ quickActions 条目：
 
 使用规则：
 
-- 自定义动作创建成功并取得 actionId 后才能被视图引用。
-- 单/多数据源动作均可挂载详情、行内或适用视图的批量入口；数据源决定逐条触发还是集合处理，遵循 `hap-domain-custom-action-spec`，不由入口位置推断。不为挂载批量按钮擅自改变现有视图类型。
+- 自定义动作创建成功并取得 actions[].id 后才能被视图引用（勿误传 workflowId）。
+- 单/多数据源的 `updateCurrentRecord` 与 `triggerWorkflow` 动作均可挂载详情、行内或适用视图的批量入口（`createRelatedRecord` 仅可挂载详情/行内入口，不支持挂载 `batchActions`）；数据源决定逐条触发还是集合处理，遵循 `hap-domain-custom-action-spec`，不由入口位置推断。不为挂载批量按钮擅自改变现有视图类型。
 - 自定义动作不会自动出现在详情页，必须加入 detailActions 才能从该入口使用。
 - quickActions 建议不超过 3 个，只放最高频动作。
 - `copy`、`print`、`delete`、`share` 是系统动作，不需要先创建。

@@ -38,7 +38,7 @@ python3 {SKILL_DIR}/scripts/build_runtime.py init --app-dir {APP_DIR} --skill-di
 
 ### 阶段 1：应用外壳与使用手册初始化（Step 1 + Step 1b 主调度器内联）
 1. 读取建壳（`../build/steps/1_create_app.md`）、应用说明（`../build/steps/1b_update_app_desc.md`）及其必读 reference（含 `../references/hap-domain-app-spec.md` 第六节「场景一：全新编写使用手册」），按规范生成完整 HTML 使用手册，勿未读规范直接简写；
-2. 内联调用 `create_app`、`create_app_sections`、`create_app_items` 创建应用、分组与自定义页面空壳，紧接调用一次 `update_app(appId, name, remark, desc)` 写入应用简介与 HTML 使用手册（**直接复用 `create_app` 返回的 `appId` 与 `appUrl`，无需再调用 `get_app_info`**），并将 `appUrl` 写入 `overview.md` 顶部访问链接；
+2. 内联调用 `create_app`、`create_app_sections`、`create_app_items` 创建应用、分组与自定义页面空壳，紧接调用一次 `update_app(appId, remark, desc)` 写入应用简介与 HTML 使用手册（**直接复用 `create_app` 返回的 `appId` 与 `appUrl`，无需再调用 `get_app_info`**），并将 `appUrl` 写入 `overview.md` 顶部访问链接；
 3. 直接按以下标准结构写入 `{APP_DIR}/hap-context.json`（**无需 `grep` 脚本源码**）：
 ```json
 {
@@ -65,7 +65,7 @@ python3 {SKILL_DIR}/scripts/build_runtime.py prepare --app-dir {APP_DIR}
 # -> 一键完成本阶段汇总、推进与下一阶段任务准备（若无跨表关联自动跳至 worksheets_created）：
 python3 {SKILL_DIR}/scripts/build_runtime.py finalize --app-dir {APP_DIR} --advance-and-prepare
 
-# Pass 2: 若推进至 step2a_done（存在跨表 Relation/SubTable/Lookup/Rollup 或唯一索引要求），直接派发返回的 nextStagePrepare.readyTasks
+# Pass 2: 若推进至 step2a_done（存在跨表 Relation/SubTable/Lookup/Rollup、relationDefaults 或唯一索引要求），直接派发返回的 nextStagePrepare.readyTasks
 # -> 单表并发派发 Step 2b Subagent（按依赖图自动分波，Wave 1 无依赖全并发；若存在后续波次，本波收齐后执行下方命令会自动返回 nextWavePrepare.readyTasks，逐波并发派发直至全部波次完成自动推进至 worksheets_created）
 python3 {SKILL_DIR}/scripts/build_runtime.py finalize --app-dir {APP_DIR} --advance-and-prepare
 ```
@@ -104,15 +104,15 @@ python3 {SKILL_DIR}/scripts/build_runtime.py finalize --app-dir {APP_DIR} --adva
 | **Step 1** | 主调度器内联 | 应用实体、导航分组与页面空壳 | `["create_app", "create_app_sections", "create_app_items"]` |
 | **Step 1b** | 主调度器内联 | 应用简介与按角色 HTML 使用手册 | `["update_app"]` |
 | **Step 2a** | 并发 Subagent | 建表、基础字段排版与表单设置 | `["create_worksheet", "update_worksheet", "update_worksheet_settings"]` |
-| **Step 2b** | 单表分波并发 Subagent | 按依赖图自动分波、单表并发回填关联与衍生字段（跳过纯 `:reverse` 空表，写后禁回读），按需建全表唯一索引 | `["update_worksheet"]`（依赖反向关联/他表新建衍生字段时额外开放写前 1 次 `get_worksheet_structure`；本表含 `requirements` 时额外开放 `get_worksheet_index_list`、`create_worksheet_index`） |
+| **Step 2b** | 单表分波并发 Subagent | 按依赖图自动分波、单表并发回填关联与衍生字段（跳过纯 `:reverse` 空表，写后禁回读），按需建物理唯一索引 | `["update_worksheet"]`（依赖反向关联/他表新建衍生字段时额外开放写前 1 次 `get_worksheet_structure`；本表含 `uniqueIndexes` 或 `requirements` 时额外开放 `get_worksheet_index_list`、`create_worksheet_index`） |
 | **Step 3** | 并发 Subagent | 结构采集、动作、视图与业务规则 | `get_worksheet_structure` 等，需补子表显示列的父表任务额外获 `update_worksheet`，以任务实际 `allowedTools` 为准 |
 | **Step 4a** | 并发 Subagent | AI 助手实体创建 | `["create_chatbot"]` |
 | **Step 4b** | 并发 Subagent | AI 助手 `ai_agent` 节点资源绑定与发布 | `["get_workflow_structure", "get_workflow_node", "update_workflow_node", "publish_process", "get_app_ai_models", "get_app_knowledge_list", "get_worksheet_structure", "get_view_structure"]` |
 | **Step 5** | 后台异步 Subagent | 拓扑感知示例数据批量填报（`isBackground: true`，全程不阻塞阶段 3→4 及终态交付） | `["batch_create_records", "get_worksheet_structure", "get_record_details", "update_record"]` |
 | **Step 6** | 并发 Subagent | 自定义页面组装与摘要局部校正 | `["update_custom_page", "get_custom_page_structure", "patch_custom_page_components"]` |
 | **Step 7** | 主调度器内联 | 分组内应用项智能排序 | `["sort_app_items"]` |
-| **Step 8** | 并发 Subagent | 角色精细权限构建、回读与重名恢复 | `create_role`、`get_role_list`、`get_role_details`、`get_role_worksheet_permission`、`update_role` |
-| **Step 10** | 并发 Subagent | 单条系统流设计、创建、校验修复与发布 | `["find_member", "find_department", "get_current_user", "get_worksheet_field", "get_worksheet_structure", "create_process", "get_workflow_structure", "get_workflow_node", "get_workflow_variables", "update_workflow_node", "update_workflow_variables", "batch_create_process_nodes", "batch_delete_process_nodes", "validate_process", "publish_process", "get_sms_signatures"]` |
+| **Step 8** | 并发 Subagent | 角色权限构建、回读与重名恢复 | `create_role`、`get_role_list`、`get_role_summary`、`get_role_worksheet_permission`、`update_role` |
+| **Step 10** | 并发 Subagent | 单条系统流设计、创建、校验修复与发布 | `["get_role_list", "find_member", "find_department", "get_current_user", "get_app_ai_models", "get_worksheet_field", "get_worksheet_structure", "create_process", "get_workflow_structure", "get_workflow_node", "get_workflow_variables", "update_workflow_node", "update_workflow_variables", "batch_create_process_nodes", "batch_delete_process_nodes", "validate_process", "publish_process", "get_sms_signatures"]` |
 | **Step 11** | 并发 Subagent | 单个动作流设计、注入、校验发布及本次搭建入口恢复 | 同 Step 10（去掉 `"create_process"`，复用预建 `processId`），加 `get_custom_action_list`、`update_custom_action` |
 
 ### 统一 Subagent 派发规则与极简 Prompt 模板
@@ -154,7 +154,7 @@ results = await asyncio.gather(*(run_one(t) for t in tasks), return_exceptions=T
      3. 重新执行 `finalize --advance-and-prepare`，确保全局 `hap-context.json.progress` 推进至 `"completed"` 与线上实际状态 100% 一致。
 2. **终结交付总结规范**（`progress == "completed"` 后由主调度器直接基于本地 `hap-plan.json`、`hap-context.json` 与 `.build/phase-report.json` 输出，**无需再重复调用 `get_app_info`**，源自 `build-summary-sub-agent.yaml`）：
    - 使用 `hap-plan.json` 的 `language` 输出约 300 字**正向、清晰的业务可用交付总结**，并直接附上 `hap-context.json` 中记录的应用直达访问链接（`appUrl`，无需手动拼接域名）；
-   - 总结聚焦已建成的核心业务闭环（工作表、自定义页面看板/工作台、自定义动作、自动化工作流与业务角色）及推荐使用动线；若存在仍处于 `draft` 的工作流或未启用的规划按钮，在总结前先补调 `publish_process` / `update_custom_action(enabled: true)` 完成上线收口；
+   - 总结聚焦已建成的核心业务闭环（工作表、自定义页面看板/工作台、自定义动作、自动化工作流与业务角色）及推荐使用动线，按业务流程串联能力而**不罗列“几张表/几个角色/几个页面”等对象数量统计**；若存在仍处于 `draft` 的工作流或未启用的规划按钮，在总结前先补调 `publish_process` / `update_custom_action(enabled: true)` 完成上线收口；
    - **核对 `deliveryNotes` 实质缺口（不漏报、不夸大）**：输出交付总结前须检查 `.build/phase-report.json` 中的 `deliveryNotes`（已汇总全流程所有携带非空 `issues` / `pageNotes` / 未发布状态的回执）；若存在明确未落地的核心业务缺口（如跳过未建的关联/Lookup 字段、必要图表或唯一索引），优先核实补齐，确实受平台能力限制的以简洁业务语言在文末如实说明，同时严禁将运行态未实测事项包装成“未完成验收”；
-   - **严禁展示内部 24 位 ID、`biz_` 别名或技术参数**，**严禁将平台声明式机制边界或运行态未实测事项包装成“验收缺口”，也严禁输出“尚未完成搭建验收，不建议投入正式使用”等自我否定话术**；
+   - **严禁展示内部 24 位 ID、`biz_` 别名或技术参数**，**严禁将平台声明式机制边界或运行态未实测事项包装成“验收缺口”，严禁因后台示例数据尚未读回执而断言“各表当前为空/尚无数据”，也严禁输出“尚未完成搭建验收，不建议投入正式使用”等自我否定话术**；
    - **角色成员温和提醒**：后台 `Step 5` 仍在运行时说明示例数据正在后台写入；**若应用创建了业务角色（特别是参与审批节点或站内通知的角色），在交付总结末尾固定温和提示用户前往应用「用户与角色」分配实际组织成员，以确保审批流转与通知正常送达。**

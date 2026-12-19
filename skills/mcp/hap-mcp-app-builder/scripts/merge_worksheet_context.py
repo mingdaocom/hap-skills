@@ -66,6 +66,7 @@ TYPE_ID_TO_NAME = {
     47: "Barcode",
     48: "OrgRole",
     50: "QueryRecord",
+    52: "Section",
     53: "FormulaFunc",
     54: "CustomField",
 }

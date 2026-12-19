@@ -34,7 +34,7 @@
    - **区分按钮启用与工作流启用**：按钮新建默认 `status: 1`（启用），其预建空壳工作流默认处于未发布（关闭）状态，在 Step 11 发布前不会执行，**因此规划可用的按钮一律保持默认启用（`status: 1`），无需预先停用**；仅方案显式指定停用（`enabled: false` / `status: 0`）时设 `status: 0`，复用已有按钮时不改变其独立停用状态。
    - 记录返回的动作真实 `id` 与原样回传的关联 `workflowId`（回执中写入 `processId` 字段，无流程时为空串），供下一步视图挂载及阶段 4 使用。每个动作回执写 `createdByBuild`（本次新建为 true，复用既有为 false）（历史工程若曾记录 `disabledForWorkflowSetup` / `initialEnabled`，恢复时原样保留）。
 2. **再建工作表视图（单表严禁无视图，保持规划视图类型保真）**：
-   - 若 `views` 非空：将大驼峰类型转为 API 小驼峰（`Table→table`、`Kanban→kanban`、`Calendar→calendar`、`Gallery→gallery`、`Hierarchy→hierarchy`、`Gantt→gantt` 等），匹配本表真实分组/日期/层级字段构建规划视图（误作展示字段的主表名不传；`batchActions` 仅挂载支持批量执行的本表动作；仅当本表确实不存在任何可承载该高级视图类型的真实字段时，才回退为 `table` 并在 `issues` 注明），按 `references/hap-domain-view-spec.md` 将本表缺失视图**合并为一次 `create_view(appId, worksheet_id: worksheetId, views)` 批量提交**；
+   - 若 `views` 非空：将大驼峰类型转为 API 小驼峰（`Table→table`、`Kanban→kanban`、`Calendar→calendar`、`Gallery→gallery`、`Hierarchy→hierarchy`、`Gantt→gantt` 等），从 Step 0 本表真实字段原样复制 `alias` 或 `id`（严禁拼造 `*_placeholder` 假别名；误作展示字段的主表名不传；`detailActions`/`quickActions`/`batchActions` 仅取 `create_custom_actions` 返回的动作 `id` 严禁误传 `workflowId`，且 `batchActions` 仅挂载本表 `updateCurrentRecord` 与 `triggerWorkflow`，排除 `createRelatedRecord`；仅当本表确实不存在承载高级视图的字段时才回退 `table` 并在 `issues` 注明）。**未存储 `Lookup` 筛选拦截与必要筛选不删条件铁律**：`config.storeData: false` 的 `Lookup` 仅作展示列，**严禁传入视图 `filter`（触发 `10002`）**；按关联对象筛选仅可用本表语义等价的可筛选字段（如表达一致的 `Relation`）替换，若必要筛选在本表无语义等价字段，**严禁通过删除必要筛选条件扩大记录范围**，直接跳过该受影响视图并在 `issues` 记录缺口，其余可实现视图按 `references/hap-domain-view-spec.md` **合并为一次 `create_view(appId, worksheet_id: worksheetId, views)` 批量提交**；
    - 若 `views` 为空（常见于明细子表）：**必须创建 1 个兜底表格视图** `[{ "name": "全部记录", "type": "table" }]`（英文环境用 `"All"`），确保后续示例数据与查询 API 正常可用；
    - **新建视图免逐个回读**：本次调用 `create_view` 新建成功的视图直接采用返回结果记入回执，**不固定逐个调用 `get_view_structure` 回读**；仅在恢复续作复用线上已有同名同类型视图且筛选条件未知时，才调用 `get_view_structure` 核对并用 `update_view` 补齐缺项。
 
@@ -44,7 +44,7 @@
    - **跨表动态默认值与 `rcid` 赋值严格去重**：先对照 Step 0 拉取的本表真实字段结构——**若目标字段已配置同语义的 `defaultValue(source="relation")`（无条件选单条关联带出可编辑初始值），严禁再创建重复的 `setFieldValue + rcid` 业务规则（避免再次触发覆盖用户手工改写的值）**，直接在 `outputs.ruleChecks` 记录该字段已由原生 `defaultValue(source="relation")` 承接即可；仅当需要**条件触发赋值、配合 `readonly` 强制锁定防篡改**（如“所选设备/地块必须与所属站点一致”同步写入并锁定）、或字段默认值不支持的场景时，才配置 `interaction` 规则的 `setFieldValue + rcid`（若本表已有 `Lookup` 带出字段，也可直接用 `businessRuleDynamicValue` 与本表对应字段做一致性校验）；
    - 对无需跨表动态查询即可由字段属性覆盖的条件（如 `required`、`defaultValue`），在 `outputs.ruleChecks` 记录对应字段属性依据；超出业务规则范围的停用前跨表统计提示等交由流程或说明承接，不作本步失败条件。
 2. 对每个适用条件核对全部受影响的真实字段，续作时先查同名及同义规则：
-   - 推导 `ruleType`（交互/校验/锁定/样式），纠正不严谨的动作表述（如子表行操作 `permissions` 仅用于 `editable` 动作，不得放入 `show/hide`），构造合法无冲突的 `conditions` 与动作配置块调用 `create_business_rule`；**同表内并发提速**：在 `create_custom_actions` 完成后（或无动作时拿到真实结构后），将互不依赖的 `create_view` 与多条 `create_business_rule`（以及续跑所需的只读核对查询）在**同一轮消息内并列并发发出**，避免逐条串行来回多轮。单条规则失败时按 [宿主适配](../../HOST_ADAPTER.md) 排查并继续其他独立规则。
+   - 推导 `ruleType`（交互/校验/锁定/样式），纠正不严谨的动作表述（如子表行操作 `permissions` 仅用于 `editable` 动作，不得放入 `show/hide`；`readonly` 对复合字段的主字段与子字段择一；`conditions` 两侧仅取本表字段或契约允许的系统值，不取关联表字段或点号路径），构造合法无冲突的 `conditions` 与动作配置块调用 `create_business_rule`；**同表内并发提速**：在 `create_custom_actions` 完成后（或无动作时拿到真实结构后），将互不依赖的 `create_view` 与多条 `create_business_rule`（以及续跑所需的只读核对查询）在**同一轮消息内并列并发发出**，避免逐条串行来回多轮。单条规则失败时按 [宿主适配](../../HOST_ADAPTER.md) 排查并继续其他独立规则。
    - **条件值格式防错提示**：`conditions.children[].value` 的静态比较值须传**字符串数组**（如 `["0"]`），勿传标量 `0`/`"0"`；其余字段与动作结构以实时 `create_business_rule` Schema 为准。
 
 ---

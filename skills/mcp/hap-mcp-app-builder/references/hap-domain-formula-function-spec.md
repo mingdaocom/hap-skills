@@ -3,7 +3,7 @@
 ## 一、适用范围与语法红线
 
 - **封闭白名单铁律**：文末第五节列出的 **80 个**函数是当前 HAP 线上全部合法系统函数。**清单外任何函数一律不存在，严禁猜测、臆造或以反复保存试探支持范围。**
-- **适用位置**：`FunctionFormula`（Type 53）的 `config.expression`、`dynamicDefault.function`（`type: "formula"`）、`customEvents` 中的函数赋值/条件（`type: "formula"`）。
+- **适用位置**：`FunctionFormula`（Type 53）的 `config.expression`、`config.dynamicDefault.function`（`type: "formula"`）、`customEvents` 中的函数赋值/条件（`type: "formula"`）。
 - **不可套用位置**：`Formula` 仅支持简单数值四则运算，`Concatenate` 仅支持纯占位符与固定文本拼接，工作流 `compute` 节点仅支持 `number`（纯四则运算）、`dateDiff`、`dateOffset`，均不可使用本清单函数。
 - **基础语法**：函数名**全大写**，英文半角括号 `()` 与逗号 `,`；引用本表字段用 `$字段ID或alias$`（不支持跨表路径，跨表值须先经 `storeData: true` 的 `Lookup` 或 `Rollup` 落在本表）；相等用 `==`、不等用 `!=`；文本常量用单引号或双引号包裹；**公式表达式中无“当前时间”系统字段占位符，获取当前时间必须调用 `DATENOW()`**。
 

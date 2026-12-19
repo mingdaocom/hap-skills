@@ -16,7 +16,7 @@
 |---|---|---|---|
 | _(空/不存在)_ | 初始状态 | — | `build_runtime.py init` |
 | `app_created` | 应用、导航分组、页面空壳与使用手册已就绪 | _(空)_ | Step 1 + Step 1b（主调度器内联完成） |
-| `step2a_done` | 基础工作表已创建，待回填跨表关联 | `app_created` | Step 2a（存在 `relationLayout` 时进入） |
+| `step2a_done` | 基础工作表已创建，待回填跨表关联/默认值或唯一索引 | `app_created` | Step 2a（存在跨表关联、`relationDefaults`、`uniqueIndexes` 或表级 `requirements` 时进入） |
 | `worksheets_created` | 所有工作表及跨表关联/子表均已落定 | `app_created` / `step2a_done` | Step 2b 完成（或无跨表关联直接由 Step 2a 跃迁） |
 | `fields_refreshed` | 字段分片强校验合并完成，动作/视图/规则/助手空壳已就绪 | `worksheets_created` | Step 3（单表全要素）+ Step 4a（AI 助手创建） |
 | `config_completed` | 导航内联排序及助手节点、页面、角色并发完成（`Step 5` 后台灌数非阻塞并行） | `fields_refreshed` | Step 7（内联）+ Step 4b + Step 6 + Step 8（`Step 5` 后台不阻塞推进） |

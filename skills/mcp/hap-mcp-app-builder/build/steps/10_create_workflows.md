@@ -11,7 +11,7 @@
   - `contextSlice`：`appId`、`orgId`（用于人员/部门查询）、`worksheetIdByName`、`roleContext`（`[{ name, id, roleScope }]`）、`viewIdByName`；
   - `worksheetContextSlice`：已建工作表真实 `worksheetId` 及字段 `{ name, id, alias, type, options }`（含选项 `{ key, value, index }`）。
 - **必读领域规范**：`references/hap-workflow-design-guide.md`、`references/hap-domain-workflow-spec.md`
-- **主要业务工具**：`["find_member", "find_department", "get_current_user", "get_worksheet_field", "get_worksheet_structure", "create_process", "get_workflow_structure", "get_workflow_node", "get_workflow_variables", "update_workflow_node", "update_workflow_variables", "batch_create_process_nodes", "batch_delete_process_nodes", "validate_process", "publish_process", "get_sms_signatures"]`
+- **主要业务工具**：`["get_role_list", "find_member", "find_department", "get_current_user", "get_app_ai_models", "get_worksheet_field", "get_worksheet_structure", "create_process", "get_workflow_structure", "get_workflow_node", "get_workflow_variables", "update_workflow_node", "update_workflow_variables", "batch_create_process_nodes", "batch_delete_process_nodes", "validate_process", "publish_process", "get_sms_signatures"]`
 
 ---
 
@@ -23,10 +23,10 @@
 3. **审批块（`approval_block`）双分支闭环硬门禁**：
    - 凡包含 `approval_block` 的审批流程，**严禁只建一个孤立的 `approval_block` 就结束或发布**！
    - 审批前确保单据状态处于“待审批/审核中”（若触发条件本身未限定或前置未置状态，先用 `update_record` 写入对应选项 `key`）；
-   - **必须完整处理通过与驳回两种审批结果**：按当前 Schema 选择合法位置。父流程若支持读取审批块最终结果，可在块后使用支持该输出的普通条件分支；若 `approval_result` 仅接受 `approve` 前驱，须在审批块内部 `approve` 之后建立该分支，不能接在父流程 `approval_block` 后。路径首节点的 `prevNode` 指向分支、`parentNode` 指向对应路径，更新引用该作用域内真实记录节点：
+   - **必须完整处理通过与驳回两种审批结果**：父流程按最终审批结果分流时，优先在 `approval_block` 后设计普通 `condition` 分支，以 `{"kind":"field","node":"<审批块节点>","field":"result"}` 判断 `"PASS"` 或 `"OVERRULE"`（若块内已回写业务状态，父流程改按状态分流时必须先用 `get_single` 重查同一记录，严禁读取触发器的旧状态）；**`approval_result` 只能直接接在块内 `approve` 节点后，严禁接在父流程 `approval_block` 后**（需回写实际审批人 `executorid` 或意见 `opinionSummary` 时在块内结果分支处理）。路径首节点的 `prevNode` 指向分支、`parentNode` 指向对应路径，更新引用该作用域内真实记录节点：
      - **通过路径**：调用 `update_record` 将状态更新为业务约定的通过后状态（真实选项 `key`）+ 完成必要的下游关联写回/台账生成 + 使用当前 Schema 支持的通知节点通知发起人；
      - **驳回路径**：调用 `update_record` 将状态回退为“已驳回/待修改”（真实选项 `key`）+ 使用当前 Schema 支持的通知节点通知发起人驳回信息以便修改重提。
-4. **人员与通知语义保真**。确认应用角色真实存在，并从 `roleContext` 或 `roleIdByName` 绑定该角色真实 ID（`PersonRef { kind: "role", id }`）。角色成员为空或数量未知属运行态常规事项，不追问成员、不自动加人、不阻止发布，也无需写入 `issues`（由终结交付总结统一提醒）。角色身份无法确认则继续无依赖配置并如实报告身份缺口。固定人员或部门用 `find_member` / `find_department`，组织参数取 `contextSlice.orgId`。“通知我”用 `get_current_user`，运行时发起人用 `triggerUser`，短信签名用 `get_sms_signatures`。
+4. **人员与通知语义保真**。确认应用角色真实存在，优先从 `roleContext` 或 `roleIdByName` 绑定该角色真实 ID（`PersonRef { kind: "role", id }`）；若上下文缺少目标角色 ID，调用 1 次 `get_role_list(appId)`（外部角色传 `roleScope: "externalPortal"`，注意外部角色不能直接作站内通知/抄送的角色接收者）核实线上真实 `id`。角色成员为空或数量未知属运行态常规事项，不追问成员、不自动加人、不阻止发布，也无需写入 `issues`（由终结交付总结统一提醒）。角色在线上确实不存在时才继续无依赖配置并在回执 `issues` 如实报告身份缺口。固定人员或部门用 `find_member` / `find_department`，组织参数取 `contextSlice.orgId`。“通知我”用 `get_current_user`，运行时发起人用 `triggerUser`，短信签名用 `get_sms_signatures`。
 
 ### 2. 物理创建、参数核实与发布流水线（源自 `workflow-build-sub-agent.yaml`）
 1. **高效参数核对**：
@@ -34,12 +34,12 @@
 2. **字段与选项铁律**：
    - 节点中引用业务 `fieldId` **必须使用 24 位真实 `id`，严禁传 `alias`**；
    - 给单选/多选/下拉字段赋值时，**必须且只能传选项的真实 `key`**，严禁传中文名 `value`！关联取数节点的目标表由来源关联字段自动推导，不传 `worksheetId`；严禁直接更新公式/汇总/他表只读衍生字段。
-3. **创建流程外壳**：若 `worksheet_event` / `date_field` 的触发工作表 ID 缺失，先核对工程上下文与线上表列表；仍无法定位时报告依赖缺口，不伪造 ID 或跳过必需流程。恢复时用已有流程 ID 回读；缺 ID 时用 `get_workflow_list` 按名称、触发表和触发类型定位，再核对节点。复用本工程的流程，只补缺项，已发布且符合方案的直接回执。确认尚未创建时调用 `create_process(appId, name, description, publish: false, trigger)`，读取返回的 `processId` 与 **`triggerAlias`**（缺失 `triggerAlias` 时按需调用 `get_workflow_structure` 兜底取 `trigger.nodeAlias`）。
+3. **创建流程外壳**：若 `worksheet_event` / `date_field` 的触发工作表 ID 缺失，先核对工程上下文与线上表列表；仍无法定位时报告依赖缺口，不伪造 ID 或跳过必需流程。恢复时用已有流程 ID 回读；缺 ID 时用 `get_workflow_list` 按名称、触发表和触发类型定位，再核对节点。复用本工程的流程，只补缺项，已发布且符合方案的直接回执。确认尚未创建时调用 `create_process(appId, name, description, publish: false, trigger)`（`description` 仅写面向最终用户的纯净业务流程说明，**严禁写入“角色上下文为空/未开放某工具/待补节点”等内部构建注记**，内部缺口统一只记回执 `issues`），读取返回的 `processId` 与 **`triggerAlias`**（缺失 `triggerAlias` 时按需调用 `get_workflow_structure` 兜底取 `trigger.nodeAlias`）。
 4. **批量注入节点与内部块由内向外发布**：
    - 调用 `batch_create_process_nodes(workflow_id: processId, nodes)` 一次性或分组写入节点（触发记录引用使用 `triggerAlias`）；
    - 若含 `approval_block / sub_process / loop`，单独对其内部 `processId` 完成校验与 `publish_process`，**先内后外**。
 5. **校验定点修复、等价自愈与主流程发布**：
-   - 调用 `validate_process(workflow_id: processId)`；若有 `issues` 或设计与真实接口/字段不一致，按 `references/hap-domain-workflow-spec.md` 第四节（`nodeId / path / hint`）用 `update_workflow_node`（`config` 传原生 Object）或局部补建/重建**主动完成等价自愈并补齐合理默认参数**，严禁静默删减审批或通知节点凑发布；
+   - 调用 `validate_process(workflow_id: processId)`；若有 `issues` 或设计与真实接口/字段不一致，按 `references/hap-domain-workflow-spec.md` 第四节（`nodeId / path / hint`）用 `update_workflow_node`（`config` 传原生 Object）或局部补建/重建**主动完成等价自愈并补齐合理默认参数**，严禁静默删减审批或通知节点凑发布（配置 `ai_agent` 节点 `model` 前必调 `get_app_ai_models` 传返回的 `models[].name`；遇同一工作表返回 `430022` 表不存在或同一流程返回 `403` 无权操作时，最多核对 1 次上下文真实 ID，确认不存在或无权后立即停止对该目标重试读写并记录缺口，禁止反复换别名空转）；
    - 遵循 [宿主适配](../../HOST_ADAPTER.md)「零代码建模与配置态交付原则」：流程内通过前置状态查询/分支过滤保障幂等；只要核心节点齐全且 `validate_process` 返回 `valid: true`，**必须立即调用 `publish_process(workflow_id: processId)` 发布上线**（超时或结果未知先回读防重），不因运行态事项或底层并发锁假设保留草稿。
 
 ---

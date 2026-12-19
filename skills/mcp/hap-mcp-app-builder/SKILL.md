@@ -28,7 +28,7 @@ description: 用于明道云/HAP 应用的方案设计、自动搭建、继续�
 | **日常数据与审批（Data）** | `workflows/data.md` | 免卡 170 门禁，个人跨应用审批免锁单 `appId` |
 | **轻量只读配置查询与排障** | [修改指南](modify/modify_guide.md) | 仅调最小只读接口，全程零写入 |
 
-**断点分流（进入 Plan / Build 前）**：当项目目录存在 `.hap-copilot/apps/`（或历史 `apps/`）或用户要求继续/恢复搭建时，运行 `python3 {SKILL_DIR}/scripts/scan_apps.py {PROJECT_ROOT}`，按 `mcpServer`、`orgId`、`appId` 与 `appDir` 绝对路径匹配未完成工程（`planned` / `in_progress`）——明确续建且唯一匹配时直接读 `workflows/build.md` 恢复；意图不清时提问选择 `(Recommended) 继续搭建` / `调整原方案后再搭建`（`workflows/plan.md`）/ `新建独立应用`。
+**断点分流（进入 Plan / Build 前）**：当项目目录存在 `.hap-copilot/apps/`（或历史 `apps/`）或用户要求继续/恢复搭建时，运行 `python3 {SKILL_DIR}/scripts/scan_apps.py {PROJECT_ROOT}`，按 `mcpServer`、`orgId`、`appId` 与 `appDir` 绝对路径匹配未完成工程（`planned` / `in_progress`）——若用户仅询问搭建进度或失败原因，先只读回答状态并提问确认下一步，不静默自动续建；明确要求续建且唯一匹配时直接读 `workflows/build.md` 恢复；意图不清时提问选择 `(Recommended) 继续搭建` / `调整原方案后再搭建`（`workflows/plan.md`）/ `新建独立应用`。
 
 ## 3. 通用边界
 

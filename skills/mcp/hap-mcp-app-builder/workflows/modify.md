@@ -61,7 +61,7 @@ python3 {SKILL_DIR}/scripts/resolve_context.py \
 > **工具调用约定**：参数核实、技术问题自主恢复与文档简写说明统一遵循 [宿主适配](../HOST_ADAPTER.md)。
 
 1. **按决策缺口最小读取**：
-   - 工作表概览默认用 `get_worksheet_structure(responseFormat: "md")`（涉及表单栅格排版或写后核对布局时直接用 `"dsl"`）；
+   - 应用导航定位默认用 `get_app_info(detail: "summary")`（纯应用元数据用 `"meta"`）；工作表概览默认用 `get_worksheet_structure(responseFormat: "md")`（涉及表单栅格排版或写后核对布局时用 `"dsl"`）；工作流拓扑先读 `get_workflow_structure(detail: "summary")` 再按需点读目标节点；
    - 已有目标 ID 直接复用，不为确认已知对象存在重复拉取全应用列表；
    - 存量记录修改在形成确认方案前，必须先用实际目标筛选调用 `get_record_list(includeTotalCount: true, pageSize: 1, pageIndex: 1)` 探测准确数量；
    - 删除与关闭操作严格按 `../modify/safety-rules.md` 的 14 类最小核查条件执行，不全应用遍历工作流。

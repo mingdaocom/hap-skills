@@ -18,7 +18,7 @@
 3. **生成并一次提交 `update_app`**：
    - `remark`：面向 AI 与开发者的应用简介，1～2 句话概括应用业务定位与核心能力；
    - `desc`：面向终端用户的完整按角色 HTML 使用手册，结构与排版样式遵循 `../../references/hap-domain-app-spec.md` 第六节；
-   - 调用一次 `update_app`：严格只传 `appId`、`name`（取 `appName`）、`remark`、`desc` 四个参数。
+   - 调用一次 `update_app`：严格只传 `appId`、`remark`、`desc` 三个参数。
 4. **硬约束（极高危防覆盖铁律 + 视觉排版底线）**：
    - **绝对严禁向 `update_app` 传入 `navLayout`、`navColor`、`icon`、`color` 等任何其他参数**，防止重置 Step 1 已建好的导航布局与主题色！
    - `desc` 必须使用原生 HTML + 行内 CSS，**严禁使用 Markdown，也严禁偷懒只输出无 `style` 的纯裸 `<h2>/<p>/<ul>` 白纸黑字**；严禁硬编码绝对深浅字体色（如 `color:#333`）或纯白/纯浅不透明背景色（如 `#fff`、`#f5f5f5`），所有背景与边框一律使用 `rgba(...)` 半透明色（用 `appColor` 作主题色点缀），确保 100% 兼容明暗模式。

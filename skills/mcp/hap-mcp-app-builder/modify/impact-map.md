@@ -59,7 +59,7 @@
 |---|---|---|---|---|
 | 原生公开表单启停与配置 | 真实 `worksheetId`；按需复用启用状态与现有公开表单配置 | 启用时核对并配置可公开字段、基础文案与必要设置为 `required_linked`；关闭与局部修改不重做整表设计 | 确需补字段时先 `worksheet`，再 `public_form` | 现有配置无法消除收集范围歧义时向用户补问 |
 | 门户名称、登录页外观、协议及通知模板 | 当前应用门户现状与明确目标 | 未要求属性保持不变；修改通知模板不代表发送消息 | `external_portal` | 关键读取截断或目标不清时停止对应项 |
-| 启用并交付可用外部门户 | 门户现状（`get_portal_status`）、受众、准入/登录方式、外部业务角色与访问目标 | 门户名称、基础外观及外部角色权限为 `required_linked`（明确仅切开关除外） | `external_portal（开启） → external_portal（配置） + role_permission（外部角色权限）` | 受众或准入政策缺失时先澄清；缺品牌图不阻断普通美化 |
+| 启用并交付可用外部门户 | 门户现状（`get_portal_status`）、受众、准入/登录方式、外部业务角色与访问目标 | 已开启且仅要求启用时零写入返回访问地址；未开启则门户名称、基础外观及外部角色权限为 `required_linked`（明确仅切开关除外） | `external_portal（开启） → external_portal（配置） + role_permission（外部角色权限）` | 受众或准入政策缺失时先澄清；缺品牌图不阻断普通美化 |
 | 门户启停、注册登录、讨论及资料控制 | 当前开关、准入与认证方式 | 配置变更不自动增加角色或用户数据操作 | `external_portal` | 命中阻断现有登录的高危影响且未确认时等待确认 |
 
 ---
@@ -104,7 +104,7 @@
 | 新建画布页面 | 目标分组及组内顺序、数据源表与视图、有效角色列表 | 组件组装与写后布局检查为 `required_linked`；组内导航置顶（自定义页面在工作表之前）与已选角色授权按规则闭环 | `custom_page → (app_navigation) → (role_permission)` | 父分组或核心数据源不明时阻断 |
 | 新建或修改外链页面 (`pageType: url`) | 真实 HTTP/HTTPS 网址、分组或现有页面信息（不读画布组件树） | 保留未改属性；不固定追加导航或角色批次 | `custom_page`（`create_app_items` / `update_custom_page_config`） | 缺少真实网址时澄清，不建空画布冒充 |
 | 修改画布设置或局部组件/布局 | 页面设置（`get_custom_page_settings`）或页面结构摘要（`detail: "summary"`）及点读组件 | 保留未修改设置、未受影响组件、筛选映射与 `version` 为 `required_linked` | `custom_page`（优先 `patch_custom_page_components`） | 读取截断或版本冲突未核清时停止写入 |
-| 修改图表名称或统计语义 | 图表真实归属（页面图表 vs 工作表统计图）及必要配置 | 原地 `update_chart` 保持 `chartId` 与引用不变为 `required_linked` | 页面内图表归 `custom_page`（传 `customPageId`）；统计面板图表归 `worksheet_chart` | 指标字段缺失时不以恒零公式冒充 |
+| 修改图表名称、统计语义或跨表换源 | 图表真实归属（页面图表 vs 工作表统计图）及必要配置 | 同表原地 `update_chart` 保 `chartId`；跨表换源在目标表新建替代图并同步页面组件/筛选组联动后删旧图为 `required_linked` | 页面内图表归 `custom_page`（传 `customPageId`）；统计面板图表归 `worksheet_chart` | 指标字段缺失时不以恒零公式冒充 |
 | 图表复制到页面、跨页移动或移入页面后删原图 | 来源图表真实身份、所属表、来源页与目标页 | 默认添加到页面保留原图；明确要求移除工作表原图时，先复制到页面拿到新身份后再删原图为 `required_linked` | 复制/跨页移动归 `custom_page`（`move_chart`）；删工作表原图后接 `worksheet_chart` | 复制未确认成功前严禁删除原图 |
 | 工作表统计图新建、复制、排序或删除 | 所属工作表、数据源视图、现有图表顺序 | 排序须包含本表全量图表 ID | `worksheet_chart` | 目标图表不存在或归属混淆时阻断 |
 
@@ -117,7 +117,7 @@
 | 新建或修改 AI 助手 | 分组、关联工作表/知识库、角色列表；修改已有助手行为用 `chatbotId`（即 `workflowId`）查 `ai_agent` 节点 | 新建助手的资源节点绑定、按需发布与已选角色授权按目标闭环；纯导航改名/备注走 `app_navigation` | `chatbot → (app_navigation) → (role_permission)` | 无法唯一定位目标助手或 `ai_agent` 节点时阻断 |
 | 新建、修改或删除打印模板 | 工作表字段、模板类型與详情（文件模板修改需 `importFile: true` 取原文件） | 保留已有 `templateId` 与未修改配置；不因打印需求默认改表结构 | `print_template`；需调整角色打印权限时接 `role_permission` | 原文件读取失败或复杂对象无法无损保留时停止替换 |
 | 新建、修改、排序、删除或合并角色 | 角色详情/单表权限（`get_role_worksheet_permission`）、成员加入粒度 | 局部权限更新显式 `isIncremental: true` 并保留原 `permissionScope` 与未改项；角色合并按“目标权限 → 成员 → 引用 → 验证 → 删源角色”分阶段串行 | 目标对象创建后执行 `role_permission` | 系统角色禁改；任一引用无法迁移时保留源角色 |
-| 新建、修改、发布、关闭或删除工作流 | 依赖表/字段/角色/签名、草稿状态（`draft` vs `published`） | 依赖结构先行；内部审批/子流程块先于父流程校验发布；未批准既有草稿不得顺带发布 | 依赖结构 → `workflow`（自定义动作流删除须走 `view_action` 删所属动作） | 关键接收人/字段缺失或存在未授权既有草稿时停止发布 |
+| 新建、修改、发布、关闭或删除工作流 | 依赖表/字段/角色/签名、草稿状态（`draft` vs `published`） | 纯改名/说明直调 `update_workflow_info` 免整图与发布；改拓扑时依赖结构先行，内部审批/子流程块先于父流程发布，未批准草稿禁顺带发布 | 依赖结构 → `workflow`（自定义动作流删除须走 `view_action` 删所属动作） | 关键接收人/字段缺失或存在未授权既有草稿时停止发布 |
 | 结构修订连带记录数据与示例写入 | 目标表字段、实际筛选准确行数（`includeTotalCount: true`）与唯一业务键 | DDL 与 DML 严格分批；冻结真实 `rowId`、显式 `triggerWorkflow: false`、逐批对账为 `required_linked` | 结构就绪 → `record_data`（跨表结转拆为“目标表创建 → 源表关联回写”两步） | 超出安全行数阈值、映射需猜测或范围持续漂移时转人工 |
 
 ---

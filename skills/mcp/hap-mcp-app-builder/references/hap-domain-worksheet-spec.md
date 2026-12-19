@@ -1,6 +1,6 @@
 # HAP 工作表与字段领域对象规范
 
-本规范定义 HAP（明道云）平台工作表、字段、布局、关联及表单设置的核心数据结构、属性契约与平台约束。适用于创建和修改工作表配置时的对象构造与校验。
+本规范定义 HAP平台工作表、字段、布局、关联及表单设置的核心数据结构、属性契约与平台约束。适用于创建和修改工作表配置时的对象构造与校验。
 
 ---
 
@@ -58,7 +58,7 @@
 每张工作表**有且仅有一个**标题字段（作为记录的唯一视觉识别主键）：
 - **合法类型**：`Text`, `AutoNumber`, `Date`, `DateTime`, `PhoneNumber`, `Email`, `Concatenate`。
 - **业务单据推荐**：对于没有天然单一短名称的业务单据/流转记录（如借阅记录、维修工单、预约单、审批申请），标题强烈推荐使用 `Concatenate` 自动拼接核心维度（如 `"$biz_code$ - $biz_customer_name$"`）。
-- **禁止类型**：人员（`Collaborator`）、部门（`Department`）、角色（`Role`）、定位（`Location`）、附件（`Attachment`）、关联（`Relation`）、富文本（`RichText`）、单选/多选/下拉（`SingleSelect`/`MultipleSelect`/`Dropdown`）等**绝对禁止**设为标题字段。
+- **禁止类型**：人员（`Collaborator`）、部门（`Department`）、角色（`Role`）、定位（`Location`）、附件（`Attachment`）、关联（`Relation`）、富文本（`RichText`）、单选/多选/下拉（`SingleSelect`/`MultipleSelect`/`Dropdown`）以及函数/公式/汇总类（`FunctionFormula`/`Formula`/`DateFormula`/`Lookup`/`Rollup`）等**绝对禁止**设为标题字段。
 - 若表内没有天然标题字段，必须新建一个 `Text`、`AutoNumber` 或 `Concatenate` 字段作为标题。
 
 ### 2.3 字段类型选型决策清单
@@ -81,6 +81,7 @@
 * **地理位置 / GPS 坐标打卡** → `Location`
 * **省市区行政区划（三级级联）** → `Region`
 * **负责人 / 经办人 / 审批人** → `Collaborator`（严禁用 Text 录入人员）
+* **外部客户 / 供应商 / 合作方等外部门户登录账号** → `Collaborator`（须按工具契约在创建时设为外部门户用户类型，界面创建后不可修改类型；切勿默认建为常规内部成员）
 * **组织部门 / 业务科室** → `Department`
 * **业务角色 / 权限组** → `Role`
 * **跨表引用 / 关联独立实体** → `Relation`
@@ -98,6 +99,7 @@
 * **电子手写签名** → `Signature`
 * **条形码 / 二维码生成** → `Barcode`
 * **业务分段 / 卡片标题** → `Divider`
+* **表单独立标签页** → `Section`（仅在明确要求分标签页或参照已有标签页结构时使用；常规页内分区默认仍用 `Divider`）
 * **自定义代码组件 / 交互卡片** → `CustomField`
 
 ### 2.4 关联衍生控件设计建议
@@ -110,7 +112,7 @@
 | 目标 | 优先实现 |
 |---|---|
 | 值随来源变化持续计算，用户不手工维护 | 公式字段；简单数值、日期或拼接仍可使用专用类型，需要函数表达式时使用 `FunctionFormula` |
-| 为可编辑字段提供初始值 | 字段默认值；需要表达式且字段类型支持时使用 `dynamicDefault.function`，不当作持续计算或保存后处理 |
+| 为可编辑字段提供初始值 | 字段默认值；需要表达式且字段类型支持时使用 `config.dynamicDefault.function`，不当作持续计算或保存后处理 |
 | 按条件显隐、必填、只读、赋值或校验提交，未指定前端事件时机 | 业务规则；无条件的属性使用字段自身配置 |
 | 用户明确要求字段在失焦、点击等前端时机执行动作 | `customEvents`，事件种类须与字段类型匹配 |
 | 保存后、定时或无需打开表单的自动处理 | 工作流 |
@@ -128,7 +130,7 @@
 | `isTitle` | Text / AutoNumber / Date / DateTime / PhoneNumber / Email / Concatenate | 每张表**有且仅有一个**字段可设为 true（标题字段），其他控件不支持作标题，否则平台报错 |
 | `required` | 大多数输入型业务字段 | 必填约束。**注意**：AutoNumber / Formula / Collaborator / Divider **不可设为 true**，否则创建/修改失败 |
 | `isReadOnly` | 大多数业务字段 | 只读约束，用户不可在表单中手动修改 |
-| `isUnique` | Text / Number / Email / PhoneNumber 等 | 唯一性约束，防止录入重复数据 |
+| `isUnique` | Text / PhoneNumber / LandlinePhone / Email 等 | 字段本身“不允许重复”（不占物理索引配额）；Number / Date / SingleSelect / Concatenate 等不生效（勿用业务规则做跨行防重） |
 | `isHidden` | 任意字段 | 表单中是否完全隐藏 |
 | `isHiddenOnCreate` | 任意字段 | 新建记录时是否在表单中隐藏（如系统自动计算/回填的字段） |
 | `precision` | Number / Currency / Formula / DateFormula / Rollup | 小数位精度（0-14） |
@@ -160,7 +162,7 @@
 - `Formula` 仅支持简单数值四则运算，`Concatenate` 仅支持纯字段占位符与固定分隔符拼接，**两者均不支持 `IF`、`ISBLANK`、`CONCAT`、`ROUND` 等函数调用**；凡含条件判断、判空或函数表达式的计算与条件拼接，**必须使用 `FunctionFormula`（Type 53）**并按工具 Schema 选定输出类型（如 `number`、`text`，创建后不可通过编辑改变输出类型或字段类型）。编写 `FunctionFormula` 时须遵循平台函数名：判空用 `ISBLANK(...)`（不支持 `ISEMPTY`）、文本拼接用 `CONCAT(...)`（不支持 `CONCATENATE`）、相等比较用 `==`。普通计算需求不因此改成事件赋值，也不把 Type 53 当成其他计算类型的无条件替代品。
 - 所有公式类型均不支持直接引用关联记录或子表字段，不构造关系路径表达式。确需关联值或集合汇总时，先按业务需要使用 Lookup / Rollup 取得可被公式引用的本表标量值，并核对实际类型与存储要求；不是取到任意 Lookup 或数组就能直接计算。
 - 函数名、参数签名与语法须有当前工具说明、已验证的平台配置或平台参考依据；已有可靠表达式直接复用，不固定重复查证。不将 Excel 或 JavaScript 的同名函数视为 HAP 等价能力；没有依据时说明具体能力缺口，不猜函数或以反复保存试探支持范围。
-- `FunctionFormula` 的表达式、`dynamicDefault.function` 和事件中的函数赋值/条件属于不同配置位置；按当前 Schema 构造，不把表达式字符串、Function 对象或整段 JavaScript 相互套用。公式与 JavaScript 的语言选择遵循各自配置契约。
+- `FunctionFormula` 的表达式、`config.dynamicDefault.function` 和事件中的函数赋值/条件属于不同配置位置；按当前 Schema 构造，不把表达式字符串、Function 对象或整段 JavaScript 相互套用。公式与 JavaScript 的语言选择遵循各自配置契约。
 
 ### 4.2.1 前端事件（`config.customEvents`）配置与局部修改
 
@@ -341,8 +343,8 @@ Lookup 用于通过关联关系，自动从关联记录中带出指定字段的�
 - **配置结构**：`relationField` 为本表关联字段的真实 alias 或字段 ID（当关联字段 `alias` 为空，如服务端自动生成的反向关联时，必须传其真实字段 `id`，禁止把字段显示名称当作引用标识），`sourceField` 为目标表源字段的真实 alias 或字段 ID；
 - **同批创建**：目标表及来源字段已明确时，本表 Relation 与依赖它的 Lookup 可在同一次 `create_worksheet.fields` 或 `update_worksheet.addFields` 中创建，通过本批明确声明的关联字段 alias 引用；直接创建正确类型，不先建普通 PhoneNumber/Text 占位再改类型，也不为取得本批关联字段 ID 固定拆批回读。依赖尚未创建的目标表或服务端生成的反向关联时，仍须先取得真实来源，不能编造未来字段引用；Build 既有两遍建表在关联补全阶段合并处理，不改变跨表依赖顺序。
 - **存储型 vs 动态引用决策**：
-  - `config.storeData: false`（仅显示）：仅用于本表独立展示且**不被本表公式/函数公式/日期公式/文本组合引用**的场景（如手机号、奖品等纯展示带出），此类字段无需改成存储型。
-  - `config.storeData: true`（存储副本）：**凡被本表 `Formula`、`FunctionFormula`、`DateFormula`、`Concatenate` 引用，或用于视图分组/筛选时，必须设为 `true`**——即使业务描述为“只读展示”也不得设为 `false`（平台中 `storeData: false` 的仅展示 Lookup 不落库存储，无法被本表公式解析引用，会导致公式出现“字段已删除”且算不出值）；同时注意存储副本不必然实时等同于来源最新值。
+  - `config.storeData: false`（仅显示）：仅用于本表独立展示且**不参与本表公式/函数公式/日期公式/文本组合、视图分组筛选或自定义页面图表维度/全局筛选**的场景（如手机号、奖品等纯展示带出），此类字段无需改成存储型。
+  - `config.storeData: true`（存储副本）：**凡被本表 `Formula`、`FunctionFormula`、`DateFormula`、`Concatenate` 引用，或用于视图分组/筛选、自定义页面图表维度或全局筛选时，必须设为 `true`**——即使业务描述为“只读展示”也不得设为 `false`（平台中 `storeData: false` 的仅展示 Lookup 不落库存储，无法被本表公式解析引用或用于图表统计分组/筛选，会导致公式出现“字段已删除”且算不出值，或图表/筛选无法按该字段统计）；同时注意存储副本不必然实时等同于来源最新值。
   - 不因工作流取值需求开启 Lookup 存储或改变字段类型；来源取值由工作流领域处理。不擅自改变已有字段的存储模式。
 
 ### 9.3 Rollup（跨表汇总计算）
@@ -358,7 +360,7 @@ Lookup 用于通过关联关系，自动从关联记录中带出指定字段的�
 ### 10.1 使用原则与边界
 - **原则**：优先用于高频、重复、规则明确、存在稳定预期的场景；以减少输入成本为目标，不应增加误填风险。
 - **边界**：不确定、易变化、依赖人工主观判断的字段，不建议设置默认值。
-- **格式**：始终传数组，即使单值字段也使用包含一个对象的数组：
+- **格式**：字段顶层的 `defaultValue` 始终传数组，即使单值字段也使用包含一个对象的数组。函数默认值的配置位置见 2.5。
   ```json
   "defaultValue": [
     { "source": "system", "value": "currentUser" }

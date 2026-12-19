@@ -14,13 +14,15 @@
 ## 二、真实引用与作用域
 
 - 表、业务字段、角色、视图和流程使用准确上下文或查询取得的真实 ID；同名按应用、所属表与目标范围消歧，不编造、不跨表照抄，不用字段别名代替业务字段 ID。选项显示名映射到真实 `key`。系统输出和流程参数按专用契约引用，不强制套用业务字段 ID 的长度规则。
+- 配置 `ai_agent` 节点的 `model` 前，须调用 `get_app_ai_models` 核实当前应用可用模型，并严格传入返回的 `models[].name`（严禁传入 `alias` 或 `id`）；若目标模型不可用，如实报告实际可用清单，不盲填未核实名称。
 - 普通新建流程优先复用 `create_process` 返回的 `processId` / `triggerAlias`，仅缺少必要信息时读取结构；自定义动作复用动作回执或上下文已绑定的关联流程 ID，从结构取得触发节点 `nodeId`，不另建普通流程或猜触发别名。定时流程没有天然触发记录，只有需要记录数据时才安排查询。
 - `processId` 标识流程，不是节点 ID，禁止填入 `prevNode`、`parentNode`、`selectedNode` 或字段引用的 `node`。普通新建流程的第一个下游节点连接实际触发节点：按回执中的触发别名/节点 ID 引用，或按当前 Schema 省略 `prevNode` 使用默认连接；不能假定每个入口都返回 triggerNodeId。已有流程追加、插入或分支内首节点按真实拓扑连接，不把“本批第一项”一律接回触发器。
-- 内部流程与父流程是独立作用域。子流程当前行来自 `sub_trigger`，审批块当前记录来自 `approval_start`，循环体内部触发别名为 `loop_trigger`；子流程需要父流程的字段时，按下表“子流程输入”传参；内部节点只引用本作用域内的数据。当前行字段不重复包装为外层参数。`sub_process.selectedNode` 须指向记录或记录集合节点，不能把单条记录上的多选人员/部门字段当集合拆成子流程，也不得将单条 `trigger` 套入 `parallel_each` 子流程伪造按人遍历；上游误拆的同文群发直接合并为主流程通知节点，禁止在真实流程中创建临时探针节点试探接口。循环体是否继承触发数据由 `inheritTrigger` 显式决定，其他外层传值方式以当前 Schema 为准。
+- 内部流程与父流程是独立作用域。子流程当前行来自 `sub_trigger`，审批块当前记录来自 `approval_start`，循环体内部触发别名为 `loop_trigger`；子流程需要父流程的字段时，按下表“子流程输入”传参；内部节点只引用本作用域内的数据。当前行字段不重复包装为外层参数。`sub_process.selectedNode` 须指向父作用域内可见的记录或记录集合节点，不能把单条记录上的多选人员/部门字段当集合拆成子流程，也不得将单条 `trigger` 套入 `parallel_each` 子流程伪造按人遍历；上游误拆的同文群发直接合并为主流程通知节点，禁止在真实流程中创建临时探针节点试探接口。循环体是否继承触发数据由 `inheritTrigger` 显式决定，其他外层传值方式以当前 Schema 为准。子流程输入、赋值或表达式位置的动态值候选来源不含 `loop_trigger` 时，禁止引用它。
 - 工作流 Build/修订执行器按业务需要配置流程参数：用 `get_workflow_variables` 按需读取草稿，`update_workflow_variables` 保存完整集合，保留未改项、子项及已有 `fieldId`。新参数先保存取得真实 ID，再配置引用节点；恢复或保存失败后按当前定义接续，不重复提交无 ID 的新增项。
 - `branch` 节点及其路径只用于控制流，不提供业务字段。连接参数与数据引用分别确定：即使 `prevNode` 指向分支节点，`left.node`、`right.node`、`selectedNode` 和模板取值仍须指向当前作用域内实际提供所需字段/记录的节点；不把分支或路径别名当数据源，也不假定所有操作节点都产出记录。
 - 无需处理的分支保留空路径，正常汇合或自然结束，不为“无需处理/流程结束”添加 `terminate_process` 或其他占位节点。仅在业务明确需要提前终止当前流程、阻止后续执行时使用中止节点；空路径可能继续执行汇合后的节点，不能把“跳过本分支动作”误作“停止整个流程”。局部修订不顺带删除无关既有中止节点。
 - 同批创建可用 `nodeAlias` 连接；跨批或已有节点复用真实 `nodeId`。读取父流程不展开块内 `process.nodes`；用块节点的 `config.process.processId` 按需读取内部结构，不能从父响应附带的内部节点推断连接关系。已知内部节点 ID 且只需详情时定向查询，复用未失效的结果。
+- 已有流程定位节点、查看拓扑或局部修改/核对状态时，优先用 `get_workflow_structure(detail: "summary")`（按需指定 `version: "draft"` 或 `"published"`）获取骨架，再用相同 `version` 调 `get_workflow_node` 定向读取目标节点配置。`summary` 省略节点 `config` 与分支 `filter`，**不能仅凭 `summary` 证明某字段全流程未被引用**或替代全流程引用排查；确需整条流程扫描或证明字段未引用时，须覆盖所有可能引用点（按需读取 `detail: "full"` 或定向补读相关节点），存在未读块内流程或不可读节点时仅报告已核查范围。
 - 应用角色与组织角色不同，人员、部门、职位等身份必须有真实 ID。工具支持某种身份不代表执行器能按名称查询；缺少必要引用时报告缺口，不能改用相近值、触发人或任意接收者。
 
 ### Lookup 的读取与来源取值
@@ -36,9 +38,9 @@
 | 工作表事件 | 按业务确定事件、过滤和监听字段；下游回写触发表时检查退出或幂等条件，不能仅因设置了监听字段就认定不会循环 |
 | 日期字段触发 | 明确基准日期、提前/延后方向和业务状态过滤；`offset` 按当前入口选择结构。声明 `unit/value` 的入口可用 `{"unit":"minute","value":-30}` 表达提前30分钟，不将未引用定义中的 `minutes` 写法混入 |
 | 定时触发 | 明确时区、周期与开始时间，不照抄参考流程中过期的 `startTime`；数据统计时段与触发时刻分开确定 |
-| 子流程输入 | `sub_process` 节点的 `config` 内并列放 `process` 与 `input`。在 `config.process.start.inputFields` 声明 `fieldId/name/type`，在 `config.input[]` 用同一 `fieldId` 作 `field`、用父流程来源作 `value`、用 `op: set` 赋值。子流程内部从 `process_variable` 取该参数（模板用 `$process_variable-参数ID$`），从 `sub_trigger` 取当前行字段。 |
+| 子流程输入 | `sub_process` 节点的 `config` 内并列放 `process` 与 `input`。在 `config.process.start.inputFields` 声明 `fieldId/name/type`，在 `config.input[]` 用同一 `fieldId` 作 `field`、用父作用域内可见且支持的来源作 `value`、用 `op: set` 赋值。子流程内部从 `process_variable` 取该参数（模板用 `$process_variable-参数ID$`），从 `sub_trigger` 取当前行字段。 |
 | 同批与分支连接 | 当前创建接口中，分支路径首节点的 `prevNode` 指向所属 branch 节点，`parentNode` 指向对应路径；后续节点的 `prevNode` 指向前序节点，`parentNode` 保持路径归属。引用结构按当前 Schema，同批可用路径 alias，已有连接复用真实引用；路径不是数据源 |
-| 审批块结果 | 父流程使用块的最终结果；内部审批人、意见等细节在内部作用域处理，不跨层直接读取内部节点 |
+| 审批块结果 | 父流程优先在 `approval_block` 后接普通 `condition` 分支，以 `{"kind":"field","node":"<审批块节点>","field":"result"}` 判断 `"PASS"` 或 `"OVERRULE"`。若按块内回写的业务状态分流，必须先用 `get_single` 重查同一记录，严禁读取 `trigger` 的旧状态。`approval_result` 只能直接接在块内 `approve` 后，严禁接在 `approval_block` 后。审批人、意见等细节在块内处理 |
 | 循环 | 按业务显式设置最大循环次数与出错处理，不依赖默认值；循环方式创建后不能切换，需要改变时局部替换节点。`use_existing` 共享已有循环体而非复制，修改内部节点会影响所有引用方 |
 
 ## 三、跨节点语义易错点
@@ -94,7 +96,7 @@
 |---|---|---|
 | `rollup` 集合计数 | `method: count` + 指向多记录节点的 `selectedNode` | 不混入 `worksheetId` / `field`，不以单条查询充当集合 |
 | `rollup` 字段聚合 | 当前支持的聚合方法 + `worksheetId` + `field`，筛选放在 `filter` | 不同时传集合计数的 `selectedNode`；`average` 与 `avg` 的接受及归一化按工具契约 |
-| `compute` 数值 | `expression` 中引用真实字段或节点输出 | 不引用分支路径或更新节点的不存在输出 |
+| `compute` 数值 | `expression` 中引用真实字段或节点输出，已有有效表达式直接复用；节点引用优先用同流程已有、可解析且不与节点 ID 冲突的真实 `nodeAlias`，无 alias、特殊旧 alias 或存在冲突时原样复制读回的完整真实 `nodeId`，不得编造、补位或改名。此规则仅限表达式，PATCH 路径 `node_id` 始终传真实节点 ID | 不引用分支路径或更新节点的不存在输出 |
 | `compute` 日期差 | 基准与结束时间、`outputUnit` | 输出为 `number_fx_id`，不是日期 |
 | `compute` 日期偏移 | `inputTime` + `offsetExpression`，如 `+2d+8h` | 单位大小写有意义：`M` 月、`d` 天、`h` 小时、`m` 分钟，不写中文单位；输出为 `date_fx_id` |
 
@@ -119,11 +121,10 @@
 - **新建模板的签名**：按当前 appId 调 `get_sms_signatures`，复用主 Agent 交接或本会话同应用有效结果；仅业务 `success: true` 时从 `data` 原样选取签名。优先匹配用户指定值或明确品牌；无指定且唯一可用时直接采用，多项无唯一依据则返回候选供选择。查询失败、列表为空或指定值不可用时停止受影响的模板写入与发布。仅沿用 templateId 时不额外查询签名。
 - **新建模板与变量**：签名、用途和完整正文按当前 Schema 填入 `template`；未注明用途时取行业通知，营销不伪装成通知。动态正文按占位符出现顺序绑定上游字段；切换或新建模板时一并传完整 bindings，无变量则传 `[]`，避免保留旧模板绑定。模板创建需要应用管理员权限，权限不足时报告缺口。
 - 通知与邮件不互相套用配置。动态正文使用工具支持的模板，保留真实业务内容；不能为修复参数错误而替换成占位文字、减少接收范围；渠道适配按第四节保持通知效果。审批是否允许驳回等影响业务行为的设置，按已确定规则和工具默认值明确落实。
-- 已知默认值差异：`approve.allowReject` 后端未传时允许驳回，即使 Schema 标为 `false` 也不能据此假设禁止驳回；业务明确要求不可驳回时显式传 `false`。
 
 收件人映射仍保留必要示例：应用角色 `{"kind":"role","id":"<真实角色ID>"}`、固定人员 `{"kind":"user","id":"<真实人员ID>"}`、动态人员 `{"kind":"field","node":"source","field":"<真实人员字段ID>"}`；固定部门/职位/组织角色按对应真实身份配置，不用应用角色 ID 冒充。人工节点实际执行人引用 `executorid`，审批意见引用 `opinionSummary`，不自造内部后缀或把输出名猜成 `wfcuaids`、`opinion`。
 
-站内通知的 `title` 在已有接口不产生标题效果，需要标题时写入 `content` 首行；邮件主题和正文按 `send_email` 自身字段配置。动态业务正文优先使用模板；接口接受固定字面量不代表可以把动态内容降级为固定文本，真正固定的文案则按当前工具支持的格式表达。
+站内通知的 `title` 在已有接口不产生标题效果，需要标题时写入 `content` 首行；邮件主题和正文按 `send_email` 自身字段配置。动态 `body` 必须使用 `kind: "template"`，不能将标量业务字段以 `kind: "field"` 直接作为正文。校验模板所引用字段与目标位置的类型兼容性。接口接受固定字面量不代表可以把动态内容降级为固定文本，真正固定的文案则按当前工具支持的格式表达。
 
 ## 四、节点创建、修改与修复
 
@@ -158,6 +159,6 @@
 授权遵循 hap-revision-safety；事实复用、验证与恢复遵循 hap-revision-execution。
 
 - 关闭使用 `close_workflow`，保留配置和草稿，不处置运行实例，不声称已终止全部在途执行。
-- 普通工作流整条删除使用 `delete_process(workflow_id)`；自定义动作触发的工作流不能直接删除，必须删除所属自定义动作，由动作执行器使用 `delete_custom_action` 处理。删除节点使用 `batch_delete_process_nodes`；弃稿按当前入口能力处理，不混用。不为删除先发布、关闭或弃稿，不自动删除目标引用的其他流程。
+- 普通工作流整条删除使用 `delete_process(workflow_id)`；自定义动作触发的工作流不能直接删除，必须删除所属自定义动作，由动作执行器使用 `delete_custom_action` 处理。删除节点使用 `batch_delete_process_nodes`；仅当用户明确授权撤销指定流程的全部未发布修改时，使用 `discard_workflow_draft` 恢复线上版本。修复单个节点仍按节点修订处理，弃稿不授权发布。不为删除先发布、关闭或弃稿，不自动删除目标引用的其他流程。
 - 必要引用包括订阅、定时及审批/子流程等已知影响；工作表事件触发本身不能证明无影响。
 - 整条删除仅在业务成功且 `data.processId` 匹配请求、`data.deleted: true` 时完成；缺失或矛盾回执按未知结果处理。已删除流程不再调用结构、校验或发布工具。

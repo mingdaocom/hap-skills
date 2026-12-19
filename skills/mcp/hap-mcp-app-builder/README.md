@@ -79,7 +79,7 @@ hap-mcp-app-builder/
 │   ├── hap-sample-data-spec.md                 # 仿真示例数据与静态图片资源规范
 │   ├── hap-domain-app-spec.md                  # 应用基础属性、导航分组与应用项管理规范
 │   ├── hap-domain-worksheet-spec.md            # 工作表、字段类型、排版、表单设置与筛选器规范
-│   ├── hap-domain-view-spec.md                 # 8 大视图类型、筛选排序与快捷操作规范
+│   ├── hap-domain-view-spec.md                 # 9 大视图类型、筛选排序与快捷操作规范
 │   ├── hap-domain-custom-action-spec.md        # 自定义动作按钮、交互输入与工作流绑定规范
 │   ├── hap-domain-business-rule-spec.md        # 业务规则条件语法与前后端校验动作规范
 │   ├── hap-domain-workflow-spec.md             # 工作流与审批流程节点 Schema 及发布规范

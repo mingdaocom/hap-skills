@@ -1,6 +1,6 @@
 # HAP 自定义字段（Free Field）领域对象规范
 
-本规范定义 HAP（明道云）表单自定义字段（Custom Control / Free Field）的沙箱运行环境、组件运行契约、存储类型与引用类型选型、底层数据格式映射、UI 视觉标准、防御性取值原则及标准组件代码骨架。
+本规范定义 HAP表单自定义字段（Custom Control / Free Field）的沙箱运行环境、组件运行契约、存储类型与引用类型选型、底层数据格式映射、UI 视觉标准、防御性取值原则及标准组件代码骨架。
 
 ---
 
@@ -89,7 +89,7 @@ interface ReferenceControlProps {
 
 ## 五、 formData 读取与防御性取值准则
 
-1. **`formData` 底层索引结构**：`Record<string, { controlId, name, value, type }>`，以字段 `controlId` 为 key。
+1. **`formData` 底层索引结构**：`Record<string, { controlId, name, value, type }>`，以字段 `controlId` 为 key。MCP 写入时另用字段别名声明引用，两者从同一份字段结构核对。
 2. **标准取值范式（必须使用可选链与兜底）**：
    ```javascript
    // 读取文本/字符串
@@ -214,7 +214,7 @@ function SelectDropdown({ value, currentControl, onChange }) {
 // <free_field_name>履约进度卡片</free_field_name>
 // <file_name>ProgressCard_v1.jsx</file_name>
 function ProgressCard({ formData }) {
-  // 注意：此处 "601"、"602" 仅为示例。实际在 modify-app 中必须通过 get_worksheet_structure 获取目标表的真实字段 controlId
+  // 601、602 为示例。落库时取真实字段 ID 供脚本取值，取同一字段的别名供 reference 声明。
   const shipped = Number(formData?.["601"]?.value) || 0;
   const total = Number(formData?.["602"]?.value) || 1;
   const percent = Math.min(100, Math.round((shipped / total) * 100));
@@ -237,55 +237,10 @@ function ProgressCard({ formData }) {
 
 ---
 
-## 九、 MCP API 底层组装与落库契约（用于 modify-app / worksheet-revision-agent）
+## 九、通过 MCP 写入组件
 
-在已落地应用修改场景下，`worksheet-revision-agent` 需要通过 `create_worksheet` 或 `update_worksheet` 将自定义字段直接写入底层工作表。此时必须严格遵守以下 API 组装契约：
+建表用 `create_worksheet.fields`，已有表新增用 `update_worksheet.addFields`。用 `name` 设置显示名称。纯展示组件用 `type: "CustomField"`；需要存值时选择与 `onChange` 相符的实际存储类型（如 `Text` 或 `Number`），并附上 `customWidget`。编辑用 `editFields[].id` 或 `fieldId` 定位已有字段，只提交需要更改的属性；已有字段的 `type` 只读。
 
-### 9.1 字段基础配置（`type: 48` 与 `enumDefault` 映射）
-- **物理类型固定为 `type: 48`**（自定义控件 / Free Field）；
-- **`enumDefault` 定义底层持久化存储格式**：必须与组件内部 `onChange` 传递的数据类型严格匹配：
-  - 纯引用只读展示组件（无需存值）：`enumDefault: 2`（默认文本存储）；
-  - 文本输入组件：`enumDefault: 2`；
-  - 数值计算/打分组件：`enumDefault: 6`；
-  - 单选选择组件：`enumDefault: 9`；
-  - 多选选择组件：`enumDefault: 10`；
-  - 日期时间组件：`enumDefault: 16`。
+`customWidget.script` 写入纯函数源码。展示给用户的 Markdown 代码围栏须在写入前剥离，否则前端无法解析脚本。
 
-### 9.2 `customWidget` 结构定义
-在向字段列表（`controls` 或 `editFields`）添加/更新自定义字段时，必须携带 `customWidget` 对象：
-```json
-{
-  "type": 48,
-  "controlName": "履约进度卡片",
-  "alias": "biz_fulfillment_progress",
-  "enumDefault": 6,
-  "customWidget": {
-    "height": 36,
-    "script": "function ProgressCard({ formData }) { ... }",
-    "reference": ["65a1234567890abcdef12345", "65a1234567890abcdef12346"]
-  }
-}
-```
-- **`height`（数值，必填）**：控件显示高度（单位 px，基础输入框/单行进度条填 `36`，复杂大卡片可设为 `60` ~ `120`）；
-- **`script`（字符串，必填）**：纯 JavaScript/JSX 组件源码（必须遵守下方的无围栏铁律）；
-- **`reference`（字符串数组，条件必填）**：引用的其他字段的真实 `controlId` 列表（必须遵守下方的引用声明铁律）。
-
-### 9.3 纯源码无围栏铁律（Zero-Markdown Fence in `script`）
-> [!CAUTION]
-> **严禁将 ````mdy.free_field```` 或任何 Markdown 围栏写入 `customWidget.script`！**
-> 明道云沙箱引擎直接对 `customWidget.script` 执行 `eval` / `Babel.transform`。如果字符串中包含 ```` ```mdy.free_field ```` 或反引号围栏，客户端执行时将直接抛出 `SyntaxError: Unexpected token '`'`，导致**整条记录的表单白屏崩溃**！
-> 
-> **正确做法**：写入 `customWidget.script` 的必须是剥离了 Markdown 围栏的**纯函数代码字符串**（保留开头的 `// <free_field_name>...` 注释是允许的，但绝对不能带反引号代码块）。
-
-### 9.4 `reference` 显式声明铁律（无声明则无数据）
-> [!IMPORTANT]
-> 明道云沙箱为了运行时性能，**只会向组件的 `formData` 注入在 `customWidget.reference` 数组中显式声明了的字段**！
-> 若组件代码中读取了 `formData?.["65a123..."]?.value`，但该字段 ID 未放入 `customWidget.reference` 数组，沙箱注入的 `formData` 中将不会包含该字段，组件读到的值永远是 `undefined`。
-> 
-> **正确做法**：凡是在脚本中读取的外部字段，其真实 `controlId` 必须 100% 录入 `customWidget.reference` 数组。
-
-### 9.5 真实 ID 读取与替换准则（严禁生搬硬套假 ID）
-在 `worksheet-revision-agent` 规划与执行落库时：
-1. **真实探测先行**：复用当前有效字段索引，缺少时用 `get_worksheet_structure(responseFormat: "md")` 读取字段概览。核对字段名称（如“总金额”、“已支付金额”），将返回的真实字段 ID 用于写入接口要求的 `controlId`；
-2. **动态替换**：将组件脚本代码中的字段 ID 替换为真实的 `controlId`，并放入 `customWidget.reference`；
-3. **禁止假 ID**：严禁把规范文档中用于示例的 `"601"`、`"602"` 直接写入最终代码。
+组件读取其他字段时，复用目标表的字段索引，缺项时再查 `get_worksheet_structure`。逐一核对脚本所用字段的真实 ID 与别名：前端通过 `formData?.[controlId]?.value` 读取，MCP 通过 `customWidget.reference` 声明映射，例如 `[{"name":"shipped","field":"biz_shipped"}]`。其中 `name` 为脚本变量别名，`field` 为被引用的工作表字段别名。将示例 ID 和别名替换为真实值，确保脚本读取的每个外部字段都有引用声明。
